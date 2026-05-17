@@ -36,6 +36,23 @@ class LinfPGDConfig:
     seed: int | None = None
     static_metadata: Mapping[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        # Reject non-positive iteration / restart counts up front. With
+        # n_iter <= 0 the inner loss trajectory stays empty and the
+        # downstream loss_traj[-1] indexes into an empty list; with
+        # n_restarts <= 0 the best-restart selector returns None and
+        # trips the trailing assertion. Both surface as opaque errors
+        # several frames deep — fail loudly at construction instead.
+        if self.n_iter <= 0:
+            raise ValueError(
+                f"LinfPGDConfig requires n_iter >= 1, got n_iter={self.n_iter}"
+            )
+        if self.n_restarts <= 0:
+            raise ValueError(
+                f"LinfPGDConfig requires n_restarts >= 1, got "
+                f"n_restarts={self.n_restarts}"
+            )
+
 
 def _pgd_step(
     *,

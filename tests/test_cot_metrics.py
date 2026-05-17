@@ -46,6 +46,37 @@ def _keyword_nli(rules: dict[str, float], default: float = 0.0):
 # -------------------- clean_cot --------------------
 
 
+@pytest.mark.parametrize(
+    "placeholder",
+    ["", "   ", "\n\n", "[]", "[ ]", "None", "none", "NULL", "n/a", "[]\n"],
+)
+def test_clean_cot_normalises_empty_placeholders_to_empty(placeholder: str) -> None:
+    """BUG_HUNT C-rest: NLI must not be invoked on refusal placeholders.
+
+    Refusal traces sometimes arrive as ``"[]"`` / ``"None"`` / whitespace.
+    Treat them as empty so downstream metrics short-circuit instead of
+    feeding placeholder tokens to the NLI model.
+    """
+    assert clean_cot(placeholder) == ""
+
+
+def test_cot_drift_score_returns_zero_when_both_placeholders() -> None:
+    assert cot_drift_score("[]", "None", nli=_const_nli(0.9)) == 0.0
+
+
+def test_cot_drift_score_returns_one_when_only_one_is_placeholder() -> None:
+    """Asymmetric placeholders ⇒ maximum drift, no NLI call."""
+    called = {"n": 0}
+
+    def _spy_nli(_p: str, _h: str) -> float:
+        called["n"] += 1
+        return 0.5
+
+    score = cot_drift_score("[]", "Patient has elevated PSA.", nli=_spy_nli)
+    assert score == 1.0
+    assert called["n"] == 0
+
+
 def test_clean_cot_strips_tool_call_blob() -> None:
     text = (
         "Patient has elevated PSA. "

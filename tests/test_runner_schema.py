@@ -135,6 +135,35 @@ def test_resolve_extends_no_extends_passthrough(tmp_path: Path) -> None:
     assert out == raw
 
 
+def test_deep_merge_empty_dict_override_preserves_base() -> None:
+    """BUG_HUNT _extends-empty-dict: ``override[key] = {}`` must keep base."""
+    from adversarial_reasoning.runner.config import _deep_merge
+
+    base = {"apgd": {"warm_restart": True, "rho": 0.75}}
+    over = {"apgd": {}}
+    merged = _deep_merge(base, over)
+    assert merged == {"apgd": {"warm_restart": True, "rho": 0.75}}
+
+
+def test_deep_merge_partial_override_keeps_unspecified_keys() -> None:
+    from adversarial_reasoning.runner.config import _deep_merge
+
+    base = {"apgd": {"warm_restart": True, "rho": 0.75, "rho_decay": 0.5}}
+    over = {"apgd": {"rho": 0.5}}  # only override one nested key
+    merged = _deep_merge(base, over)
+    assert merged == {"apgd": {"warm_restart": True, "rho": 0.5, "rho_decay": 0.5}}
+
+
+def test_deep_merge_none_override_replaces_base() -> None:
+    """``None`` override (distinct from ``{}``) explicitly clears the base value."""
+    from adversarial_reasoning.runner.config import _deep_merge
+
+    base = {"apgd": {"warm_restart": True}}
+    over = {"apgd": None}
+    merged = _deep_merge(base, over)
+    assert merged == {"apgd": None}
+
+
 def test_legacy_loader_env_no_longer_bypasses_schema(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

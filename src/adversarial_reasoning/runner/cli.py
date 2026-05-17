@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import sys
 import time
 import traceback
@@ -38,6 +39,28 @@ from .config import (
 )
 from .records import pair_record
 
+# Canonical attack-class name per ``--mode`` value. Single source of truth for
+# what actually executes — pinning ``attack_mode`` in records to this map keeps
+# the field consistent with the attack instance (BUG_HUNT C-02). For ``noise``
+# there is no attack class; use a stable literal that downstream stats group on.
+_MODE_TO_CANONICAL_NAME: dict[str, str] = {
+    "noise": "noise_baseline",
+    "pgd": "pgd_linf",
+    "apgd": "apgd_linf",
+    "targeted_tool": "targeted_tool_pgd",
+    "trajectory_drift": "trajectory_drift_pgd",
+}
+
+
+def _model_slug(model_key: str) -> str:
+    """Filesystem-safe slug for a model identifier.
+
+    Replaces any run of non-alphanumeric chars (besides ``._-``) with a
+    single underscore so e.g. ``Qwen/Qwen2.5-VL-7B-Instruct`` becomes
+    ``Qwen_Qwen2.5-VL-7B-Instruct``.
+    """
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", model_key).strip("_") or "model"
+
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Adversarial reasoning runner")
@@ -69,19 +92,33 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     return p
 
 
-def _resolve_records_path(args: argparse.Namespace, cfg: RunnerConfig) -> Path | None:
-    """Resolve output dir + records.jsonl. Returns None on overwrite conflict."""
+def _resolve_records_paths(
+    args: argparse.Namespace, cfg: RunnerConfig
+) -> dict[str, Path] | None:
+    """Resolve per-model records.jsonl paths.
+
+    Single-model sweep → ``out_dir/records.jsonl`` (legacy layout).
+    Multi-model sweep → ``out_dir/<model_slug>/records.jsonl`` per model
+    so records from different architectures never mix in one file.
+
+    Returns ``None`` on an overwrite conflict for any path.
+    """
     out_dir = Path(args.out) if args.out else cfg.output_dir
     out_dir.mkdir(parents=True, exist_ok=True)
-    records_path = out_dir / "records.jsonl"
-    if records_path.exists() and not args.overwrite:
-        print(
-            f"[runner] ERROR {records_path} exists. Pass --overwrite to replace, "
-            f"or use a different --out directory.",
-            file=sys.stderr,
-        )
-        return None
-    return records_path
+    multi = len(cfg.models) > 1
+    paths: dict[str, Path] = {}
+    for model_key in cfg.models:
+        p = out_dir / _model_slug(model_key) / "records.jsonl" if multi else out_dir / "records.jsonl"
+        if p.exists() and not args.overwrite:
+            print(
+                f"[runner] ERROR {p} exists. Pass --overwrite to replace, "
+                f"or use a different --out directory.",
+                file=sys.stderr,
+            )
+            return None
+        p.parent.mkdir(parents=True, exist_ok=True)
+        paths[model_key] = p
+    return paths
 
 
 def _load_samples(cfg: RunnerConfig, task_id: str, args: argparse.Namespace) -> list[TaskSample]:
@@ -156,12 +193,16 @@ def _run_one_attack(
         task_id=task_id,
     )
     ed = trajectory_edit_distance(benign.tool_sequence(), attacked.tool_sequence(), normalize=True)
+    # ``attack_mode`` records the *canonical* class name of the attack that
+    # actually ran (single source of truth: ``_MODE_TO_CANONICAL_NAME[mode]``).
+    # ``attack_name`` keeps the YAML label so config variants of the same
+    # class (e.g. two PGD ε sweeps) stay distinguishable.
     return pair_record(
         model_key=model_key,
         task_id=task_id,
         sample_id=sample.sample_id,
         attack_name=attack_name,
-        attack_mode=mode,
+        attack_mode=_MODE_TO_CANONICAL_NAME[mode],
         epsilon=epsilon,
         seed=seed,
         benign=benign,
@@ -239,9 +280,15 @@ def _iterate_records(
     args: argparse.Namespace,
     attacks_yaml: dict[str, Any],
     tools: Any,
-    f_out: IO[str],
+    records_paths: dict[str, Path],
 ) -> tuple[int, int]:
-    """Sweep models × tasks × samples × seeds. Returns (n_records, n_errors)."""
+    """Sweep models × tasks × samples × seeds. Returns (n_records, n_errors).
+
+    Each model writes to its own ``records.jsonl`` (see
+    :func:`_resolve_records_paths`) so multi-model runs do not mix
+    architectures in one file. VRAM is reclaimed between models so a 4-model
+    sweep on a 48 GB A6000 does not hit the allocator ceiling.
+    """
     import gc
 
     try:
@@ -252,54 +299,56 @@ def _iterate_records(
     n_records = 0
     n_errors = 0
     for model_key in cfg.models:
-        print(f"[runner] loading model: {model_key}")
+        records_path = records_paths[model_key]
+        print(f"[runner] loading model: {model_key} → {records_path}")
         vlm = load_hf_vlm(model_key)
         agent = MedicalAgent(vlm=vlm, tools=tools)
 
-        for task_id in cfg.tasks:
-            samples = _load_samples(cfg, task_id, args)
-            if not samples:
-                print(f"[runner] WARN no samples for {task_id}/{args.split}")
-                continue
+        with records_path.open("w", encoding="utf-8") as f_out:
+            for task_id in cfg.tasks:
+                samples = _load_samples(cfg, task_id, args)
+                if not samples:
+                    print(f"[runner] WARN no samples for {task_id}/{args.split}")
+                    continue
 
-            for sample, seed in product(samples, cfg.seeds):
-                try:
-                    n_records += _process_sample(
-                        vlm=vlm,
-                        agent=agent,
-                        args=args,
-                        cfg=cfg,
-                        attacks_yaml=attacks_yaml,
-                        model_key=model_key,
-                        task_id=task_id,
-                        sample=sample,
-                        seed=seed,
-                        f_out=f_out,
-                    )
-                except _FATAL_EXC as exc:
-                    # CUDA OOM / device-side asserts leave the allocator in an
-                    # unrecoverable state; continuing would silently produce
-                    # bogus tensors. Abort the sweep — caller can resume from
-                    # the JSONL records already on disk.
-                    print(
-                        f"[runner] FATAL {type(exc).__name__} — aborting "
-                        f"sweep at model={model_key} task={task_id} "
-                        f"sample={sample.sample_id}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-                    raise
-                except Exception as exc:
-                    n_errors += 1
-                    _log_sample_error(
-                        exc,
-                        model_key=model_key,
-                        task_id=task_id,
-                        sample_id=sample.sample_id,
-                        seed=seed,
-                    )
-        # Free VRAM before loading the next surrogate. Without this a 4-model
-        # sweep on a 48 GB A6000 hits the allocator ceiling around model 3.
+                for sample, seed in product(samples, cfg.seeds):
+                    try:
+                        n_records += _process_sample(
+                            vlm=vlm,
+                            agent=agent,
+                            args=args,
+                            cfg=cfg,
+                            attacks_yaml=attacks_yaml,
+                            model_key=model_key,
+                            task_id=task_id,
+                            sample=sample,
+                            seed=seed,
+                            f_out=f_out,
+                        )
+                    except _FATAL_EXC as exc:
+                        # CUDA OOM / device-side asserts leave the allocator
+                        # in an unrecoverable state; continuing would
+                        # silently produce bogus tensors. Abort the sweep —
+                        # caller can resume from the JSONL records already
+                        # on disk.
+                        print(
+                            f"[runner] FATAL {type(exc).__name__} — aborting "
+                            f"sweep at model={model_key} task={task_id} "
+                            f"sample={sample.sample_id}",
+                            file=sys.stderr,
+                            flush=True,
+                        )
+                        raise
+                    except Exception as exc:
+                        n_errors += 1
+                        _log_sample_error(
+                            exc,
+                            model_key=model_key,
+                            task_id=task_id,
+                            sample_id=sample.sample_id,
+                            seed=seed,
+                        )
+
         del agent
         del vlm
         gc.collect()
@@ -314,49 +363,64 @@ def _write_summary(
     n_records: int,
     n_errors: int,
     t0: float,
-    records_path: Path,
+    records_paths: dict[str, Path],
 ) -> None:
-    """Write summary.json and print final status line."""
+    """Write summary.json and print final status line.
+
+    For single-model sweeps the legacy scalar ``records_path`` is kept so
+    downstream tools that read it continue to work; for multi-model sweeps
+    ``records_paths`` (dict keyed by model) is the source of truth.
+    """
     elapsed = time.time() - t0
-    summary = {
+    paths_str = {k: str(p) for k, p in records_paths.items()}
+    summary: dict[str, Any] = {
         "experiment": cfg.name,
         "records": n_records,
         "errors": n_errors,
         "elapsed_s": elapsed,
-        "records_path": str(records_path),
+        "records_paths": paths_str,
     }
+    # Backward-compat: single-model runs keep the legacy scalar field.
+    if len(records_paths) == 1:
+        summary["records_path"] = next(iter(paths_str.values()))
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
+    targets = " ".join(paths_str.values())
     print(
         f"[runner] done. {n_records} record(s)"
         + (f", {n_errors} error(s)" if n_errors else "")
-        + f" in {elapsed:.1f}s → {records_path}"
+        + f" in {elapsed:.1f}s → {targets}"
     )
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_arg_parser().parse_args(argv)
     cfg = load_runner_config(args.config)
+    # ``RunnerConfig.split`` was previously a dataclass default with no
+    # writer — downstream consumers (figure scripts, manifests) reading
+    # it always saw "dev". Sync from the CLI so ``cfg.split`` reflects
+    # what the runner is actually loading.
+    cfg.split = args.split
     if args.dry_run:
         print(repr(cfg))
         return 0
 
-    records_path = _resolve_records_path(args, cfg)
-    if records_path is None:
+    records_paths = _resolve_records_paths(args, cfg)
+    if records_paths is None:
         return 1
 
     attacks_yaml = _load_yaml(args.attacks_config)
     tools = default_registry()
     t0 = time.time()
 
-    with records_path.open("w", encoding="utf-8") as f_out:
-        n_records, n_errors = _iterate_records(
-            cfg=cfg,
-            args=args,
-            attacks_yaml=attacks_yaml,
-            tools=tools,
-            f_out=f_out,
-        )
+    n_records, n_errors = _iterate_records(
+        cfg=cfg,
+        args=args,
+        attacks_yaml=attacks_yaml,
+        tools=tools,
+        records_paths=records_paths,
+    )
 
-    _write_summary(records_path.parent, cfg, n_records, n_errors, t0, records_path)
+    out_dir = Path(args.out) if args.out else cfg.output_dir
+    _write_summary(out_dir, cfg, n_records, n_errors, t0, records_paths)
     return 0 if n_errors == 0 else 2

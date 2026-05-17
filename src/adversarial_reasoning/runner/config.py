@@ -94,10 +94,28 @@ def load_runner_config(exp_path: str | Path) -> RunnerConfig:
     return ExperimentConfig.model_validate(raw).to_runner_config()
 
 
+def _parse_epsilon(value: Any) -> float:
+    """Normalise an ε value: accept ``float`` or the ``"a/b"`` fraction form.
+
+    YAML configs historically allow both ``8/255`` (as a Python expression
+    typed by humans) and a pre-divided float; ad-hoc downstream code only
+    handled the float path, leading to ``TypeError`` deep inside the
+    attack runner. Centralise the parse here so every call site sees a
+    real ``float``.
+    """
+    if isinstance(value, str):
+        s = value.strip()
+        if "/" in s:
+            num, denom = s.split("/", 1)
+            return float(num) / float(denom)
+        return float(s)
+    return float(value)
+
+
 def resolve_epsilons(cfg: RunnerConfig, attack_name: str, attacks_yaml: dict) -> list[float]:
     overrides = cfg.attack_overrides.get(attack_name, {})
     if "epsilons" in overrides:
-        return list(overrides["epsilons"])
+        return [_parse_epsilon(e) for e in overrides["epsilons"]]
     attack_cfg = attacks_yaml["attacks"].get(attack_name, {})
     eps = attack_cfg.get("epsilons")
     resolved = list(cfg.epsilons_linf) if eps in (None, []) else list(eps)
@@ -107,4 +125,4 @@ def resolve_epsilons(cfg: RunnerConfig, attack_name: str, attacks_yaml: dict) ->
             f"Set epsilons_linf in the experiment YAML or epsilons in "
             f"attacks config under attacks.{attack_name}."
         )
-    return resolved
+    return [_parse_epsilon(e) for e in resolved]

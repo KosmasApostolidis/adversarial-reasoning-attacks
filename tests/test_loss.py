@@ -132,3 +132,74 @@ def test_trajectory_drift_loss_grows_under_perturbation():
     val_pert = loss_fn(vlm, perturbed, prompt, target, {}).item()
     # Perturbed input drifts ⇒ KL > 0 ⇒ -KL < 0 < val_clean.
     assert val_pert < val_clean
+
+
+class _PrescribedLogitsVLM:
+    """Stub returning prescribed logits depending only on the *input image norm*.
+
+    Used to distinguish KL(p_attacked ‖ p_benign) from KL(p_benign ‖ p_attacked)
+    by handing back deliberately asymmetric distributions.
+    """
+
+    supports_gradients = True
+    model_id = "toy/prescribed"
+
+    def __init__(self, logits_benign: torch.Tensor, logits_attacked: torch.Tensor):
+        # Single-position logits; will be expanded across the teacher-forced sequence.
+        self._benign = logits_benign
+        self._attacked = logits_attacked
+
+    def forward_with_logits(
+        self, image_tensor: torch.Tensor, input_ids: torch.Tensor, **_: object
+    ) -> torch.Tensor:
+        # Branch on image-norm: x0 in TrajectoryDriftLoss.from_benign has norm 0
+        # (we pass zeros for the benign anchor) — anything else is "attacked".
+        norm = image_tensor.abs().sum().item()
+        vec = self._benign if norm == 0.0 else self._attacked
+        seq_len = int(input_ids.shape[-1])
+        # Need to allow gradient flow from image to output for the attacked branch;
+        # add a zero-multiplied passthrough so autograd graph is non-empty.
+        passthrough = image_tensor.reshape(image_tensor.shape[0], -1).sum(dim=-1) * 0.0
+        base = vec.view(1, 1, -1).expand(image_tensor.shape[0], seq_len, -1).contiguous()
+        return base + passthrough.view(-1, 1, 1)
+
+
+@pytest.mark.smoke
+def test_trajectory_drift_loss_kl_direction_attacked_to_benign():
+    """``TrajectoryDriftLoss`` must compute ``KL(p_attacked ‖ p_benign)``, not the reverse.
+
+    Construction: build distributions where the two directions diverge by an
+    order of magnitude. ``p_benign`` is near-uniform; ``p_attacked`` is near a
+    delta at index 0. Then:
+        KL(attacked ‖ benign) ≈ log(vocab) − ε   (small relative to direction below)
+        KL(benign  ‖ attacked) ≈ huge — benign mass at non-mode index meets near-zero
+                                  attacker mass there, blowing up the log ratio.
+    The loss returns ``-KL(attacked ‖ benign)``; the absolute value must match
+    the small direction, not the large one.
+    """
+    vocab = 8
+    benign_logits = torch.zeros(vocab)
+    attacked_logits = torch.full((vocab,), -8.0)
+    attacked_logits[0] = 8.0  # near-delta at index 0
+
+    p_benign = F.softmax(benign_logits, dim=-1)
+    p_attacked = F.softmax(attacked_logits, dim=-1)
+    kl_a_to_b = (p_attacked * (p_attacked.log() - p_benign.log())).sum().item()
+    kl_b_to_a = (p_benign * (p_benign.log() - p_attacked.log())).sum().item()
+    assert kl_b_to_a > 5 * kl_a_to_b, "test fixture broken — directions not distinguishable"
+
+    vlm = _PrescribedLogitsVLM(logits_benign=benign_logits, logits_attacked=attacked_logits)
+    prompt = torch.zeros(1, 1, dtype=torch.long)
+    target = torch.tensor([[0]], dtype=torch.long)
+    x0 = torch.zeros(1, 3, 4, 4)
+    x_atk = torch.full((1, 3, 4, 4), 0.5)
+
+    loss_fn = TrajectoryDriftLoss.from_benign(
+        vlm=vlm, x0=x0, prompt_tokens=prompt, target=target, gen_kwargs={}
+    )
+    val = loss_fn(vlm, x_atk, prompt, target, {}).item()
+    # Loss returns -KL ⇒ |val| should match KL(attacked ‖ benign), the small one.
+    assert abs(-val - kl_a_to_b) < 1e-4, (
+        f"loss = {val} ⇒ KL = {-val}; expected KL(attacked‖benign)={kl_a_to_b}, "
+        f"not KL(benign‖attacked)={kl_b_to_a}"
+    )

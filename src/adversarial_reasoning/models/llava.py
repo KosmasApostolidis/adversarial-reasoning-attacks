@@ -89,7 +89,13 @@ class LlavaNext(VLMBase):
 
     def _format_prompt(self, prompt: str, tools_schema: list[dict] | None) -> str:
         """Build chat prompt via HF ``apply_chat_template`` when available;
-        falls back to LLaVA-NeXT Mistral ``[INST]`` scaffold for older models.
+        falls back to Qwen2 ``<|im_start|>`` scaffold for LLaVA-OneVision models that
+        lack a chat template, or to Mistral ``[INST]`` for older LLaVA-NeXT models.
+
+        The processor handles image injection separately via ``images=``, so the
+        text prompt only needs an ``<image>`` placeholder — the user content is
+        always a plain string, never a content-block list, because Qwen2/LLaMA
+        tokenisers reject list-valued ``content`` in their Jinja chat templates.
         """
         system_block = self._build_system_prompt(tools_schema)
         tokenizer = getattr(self.processor, "tokenizer", None)
@@ -97,15 +103,7 @@ class LlavaNext(VLMBase):
             messages: list[dict] = []
             if system_block:
                 messages.append({"role": "system", "content": system_block})
-            messages.append(
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "image"},
-                        {"type": "text", "text": prompt},
-                    ],
-                }
-            )
+            messages.append({"role": "user", "content": f"<image>\n{prompt}"})
             try:
                 return tokenizer.apply_chat_template(
                     messages,
@@ -115,10 +113,17 @@ class LlavaNext(VLMBase):
             except (ValueError, TypeError) as exc:
                 _LOG.warning(
                     "apply_chat_template failed (%s); falling back to "
-                    "LLaVA-NeXT Mistral [INST] scaffold",
+                    "Qwen2 <|im_start|> scaffold",
                     exc,
                 )
+
         body = f"{system_block}\n\n{prompt}" if system_block else prompt
+        cfg = self.model.config
+        if getattr(getattr(cfg, "text_config", None), "model_type", "") == "qwen2":
+            parts = ["<|im_start|>user\n<image>\n", body, "<|im_end|>\n<|im_start|>assistant\n"]
+            if system_block:
+                parts.insert(0, f"<|im_start|>system\n{system_block}<|im_end|>\n")
+            return "".join(parts)
         return f"[INST] <image>\n{body} [/INST]"
 
     def _build_system_prompt(self, tools_schema: list[dict] | None) -> str:
@@ -153,6 +158,12 @@ class LlavaNext(VLMBase):
         `image_sizes` for anyres tiling. Caller supplies these via forward_kwargs.
         """
         assert self.model.training is False
+        # Cast pixel_values to the model's dtype: attacks build the adversarial
+        # leaf in fp32, but the model may run fp16/bf16. Recent transformers
+        # versions tightened dtype checks on LlavaProcessor-fed images.
+        model_dtype = getattr(self.model, "dtype", None)
+        if model_dtype is not None and image_tensor.dtype != model_dtype:
+            image_tensor = image_tensor.to(dtype=model_dtype)
         outputs = self.model(
             pixel_values=image_tensor,
             input_ids=input_ids,

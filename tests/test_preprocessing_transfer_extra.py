@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from adversarial_reasoning.gates import preprocessing_transfer as ptm
 from adversarial_reasoning.gates.preprocessing_transfer import (
     PreprocessingTransferResult,
     _cli,
@@ -84,6 +83,3 @@ def test_cli_with_explicit_image(
     assert out.exists()
 
 
-def test_module_keeps_torch_reference_alive() -> None:
-    # The module imports torch defensively; sanity-check the reference exists.
-    assert ptm._ is not None

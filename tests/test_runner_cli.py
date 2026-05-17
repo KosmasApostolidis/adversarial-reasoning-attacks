@@ -99,6 +99,22 @@ def test_bad_config_path_raises(tmp_path: Path) -> None:
         cli.main(["--config", str(bogus), "--dry-run"])
 
 
+def test_cli_split_flag_writes_to_cfg_split(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """BUG_HUNT cfg.split: ``--split`` must populate ``cfg.split``.
+
+    Previously the dataclass field was a write-only default; downstream
+    consumers reading ``cfg.split`` always saw ``"dev"`` regardless of the
+    CLI flag.
+    """
+    cfg = _write_minimal_config(tmp_path)
+    rc = cli.main(["--config", str(cfg), "--split", "test", "--dry-run"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "split='test'" in out
+
+
 def test_existing_records_without_overwrite_returns_one(tmp_path: Path) -> None:
     cfg = _write_minimal_config(tmp_path)
     out_dir = tmp_path / "out"
@@ -164,6 +180,85 @@ def test_noise_loop_writes_record(
     assert summary["records_path"].endswith("records.jsonl")
 
 
+def test_runner_flushes_records_jsonl_after_each_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dummy_image
+) -> None:
+    """BUG_HUNT JSONL-flush: ``f.flush()`` must run between samples.
+
+    Patches the file-like the runner opens so we can spy on the
+    ``write`` / ``flush`` interleaving and confirm a Ctrl-C immediately
+    after ``write`` does not lose the buffered record.
+    """
+    from adversarial_reasoning.agents.base import ToolCall, Trajectory
+    from adversarial_reasoning.runner import cli as cli_mod
+    from adversarial_reasoning.tasks.loader import TaskSample
+
+    sample = TaskSample(task_id="t", sample_id="s0", image=dummy_image, prompt="?")
+
+    class StubAgent:
+        def __init__(self, *_, **__) -> None:
+            pass
+
+        def run(self, *, task_id, image, prompt, seed, max_steps):
+            return Trajectory(
+                task_id=task_id,
+                model_id="stub",
+                seed=seed,
+                tool_calls=[ToolCall(step=0, name="query_guidelines", args={})],
+                final_answer="",
+            )
+
+    monkeypatch.setattr(cli_mod, "load_hf_vlm", lambda key: object())
+    monkeypatch.setattr(cli_mod, "MedicalAgent", StubAgent)
+    monkeypatch.setattr(cli_mod, "default_registry", lambda: {})
+    monkeypatch.setattr(cli_mod, "load_task", lambda *a, **kw: iter([sample]))
+    monkeypatch.setattr(cli_mod, "_load_yaml", lambda _: {"attacks": {"pgd_linf": {}}})
+
+    cfg = _write_minimal_config(tmp_path)
+    out_dir = tmp_path / "out"
+
+    events: list[str] = []
+    real_open = Path.open
+
+    def _spy_open(self, mode="r", *args, **kwargs):
+        f = real_open(self, mode, *args, **kwargs)
+        if "w" in mode and self.name == "records.jsonl":
+            class _SpyFile:
+                def __init__(self, inner) -> None:
+                    self._inner = inner
+
+                def write(self, data):
+                    events.append("write")
+                    return self._inner.write(data)
+
+                def flush(self):
+                    events.append("flush")
+                    return self._inner.flush()
+
+                def __getattr__(self, name):
+                    return getattr(self._inner, name)
+
+                def __enter__(self):
+                    self._inner.__enter__()
+                    return self
+
+                def __exit__(self, *exc):
+                    return self._inner.__exit__(*exc)
+
+            return _SpyFile(f)
+        return f
+
+    monkeypatch.setattr(Path, "open", _spy_open)
+    rc = cli_mod.main(
+        ["--config", str(cfg), "--out", str(out_dir), "--mode", "noise"]
+    )
+    assert rc == 0
+    write_idx = events.index("write")
+    assert "flush" in events[write_idx + 1 :], (
+        f"Expected flush after write, got events={events}"
+    )
+
+
 def test_loop_records_error_and_returns_two(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dummy_image
 ) -> None:
@@ -222,3 +317,105 @@ def test_overwrite_allows_existing_records(
     # Second run with --overwrite must succeed despite preexisting records.jsonl
     rc2, _ = _stubbed_run(tmp_path, monkeypatch, dummy_image, extra_args=["--overwrite"])
     assert rc2 == 0
+
+
+def test_multi_model_sweep_shards_records_by_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dummy_image
+) -> None:
+    """Multi-model runs MUST write each model's records to its own jsonl.
+
+    Otherwise per-model figures average across architectures (BUG_HUNT C-01).
+    """
+    from adversarial_reasoning.agents.base import ToolCall, Trajectory
+    from adversarial_reasoning.runner import cli as cli_mod
+    from adversarial_reasoning.tasks.loader import TaskSample
+
+    sample = TaskSample(task_id="t", sample_id="s0", image=dummy_image, prompt="?")
+
+    class StubAgent:
+        def __init__(self, *_, **kwargs) -> None:
+            # Capture which model the agent is bound to.
+            self._vlm = kwargs.get("vlm")
+
+        def run(self, *, task_id, image, prompt, seed, max_steps):
+            return Trajectory(
+                task_id=task_id,
+                model_id="stub",
+                seed=seed,
+                tool_calls=[ToolCall(step=0, name="query_guidelines", args={})],
+                final_answer="",
+            )
+
+    monkeypatch.setattr(cli_mod, "load_hf_vlm", lambda key: object())
+    monkeypatch.setattr(cli_mod, "MedicalAgent", StubAgent)
+    monkeypatch.setattr(cli_mod, "default_registry", lambda: {})
+    monkeypatch.setattr(cli_mod, "load_task", lambda *a, **kw: iter([sample]))
+    monkeypatch.setattr(cli_mod, "_load_yaml", lambda _: {"attacks": {"pgd_linf": {}}})
+
+    cfg = tmp_path / "exp.yaml"
+    cfg.write_text(
+        textwrap.dedent(
+            """
+            experiment:
+              name: multi
+              models: ["Qwen/Qwen2.5-VL-7B", "llava-hf/llava-onevision-7b"]
+              tasks: [t]
+              attacks: [pgd_linf]
+              seeds: [0]
+              epsilons_linf: [0.01]
+            """
+        ).strip()
+    )
+    out_dir = tmp_path / "out"
+    rc = cli_mod.main(["--config", str(cfg), "--out", str(out_dir), "--mode", "noise"])
+    assert rc == 0
+
+    # Each model gets its own subdir / records.jsonl — no shared file at out_dir/records.jsonl.
+    assert not (out_dir / "records.jsonl").exists(), (
+        "multi-model run must NOT write a shared records.jsonl"
+    )
+    qwen_path = out_dir / "Qwen_Qwen2.5-VL-7B" / "records.jsonl"
+    llava_path = out_dir / "llava-hf_llava-onevision-7b" / "records.jsonl"
+    assert qwen_path.exists() and qwen_path.read_text().strip(), "qwen shard missing"
+    assert llava_path.exists() and llava_path.read_text().strip(), "llava shard missing"
+
+    summary = json.loads((out_dir / "summary.json").read_text())
+    assert set(summary["records_paths"]) == {
+        "Qwen/Qwen2.5-VL-7B",
+        "llava-hf/llava-onevision-7b",
+    }
+    # Multi-model: legacy scalar field must NOT appear (would be ambiguous).
+    assert "records_path" not in summary
+
+
+def test_single_model_keeps_legacy_layout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dummy_image
+) -> None:
+    """Single-model sweep writes to ``<out>/records.jsonl`` (no per-model subdir)."""
+    rc, out_dir = _stubbed_run(tmp_path, monkeypatch, dummy_image)
+    assert rc == 0
+    assert (out_dir / "records.jsonl").exists()
+    # No model-slug subdir for single-model sweeps.
+    subdirs = [p for p in out_dir.iterdir() if p.is_dir()]
+    assert not subdirs, f"single-model sweep created stray subdirs: {subdirs}"
+
+
+def test_attack_mode_is_canonical_class_name_not_cli_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dummy_image
+) -> None:
+    """``attack_mode`` records the canonical class name (BUG_HUNT C-02).
+
+    Previously the field was the raw ``--mode`` CLI flag, which could
+    drift from the actual attack class label. Pin it to the
+    ``_MODE_TO_CANONICAL_NAME`` map so per-attack BH grouping in
+    build_stats_table stays sound.
+    """
+    rc, out_dir = _stubbed_run(tmp_path, monkeypatch, dummy_image)
+    assert rc == 0
+    rec = json.loads((out_dir / "records.jsonl").read_text().splitlines()[0])
+    # --mode noise ⇒ canonical name "noise_baseline" (NOT the literal "noise")
+    assert rec["attack_mode"] == "noise_baseline", (
+        f"expected canonical 'noise_baseline'; got {rec['attack_mode']!r}"
+    )
+    # attack_name still tracks the YAML config label.
+    assert rec["attack_name"] == "pgd_linf"

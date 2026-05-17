@@ -211,7 +211,11 @@ class MedicalAgent(AgentBase):
         try:
             result = self.tools.get(name).handler(**args)
             return ToolCall(step=step, name=name, args=args, result=result)
-        except (TypeError, ValueError, KeyError) as exc:
+        except Exception as exc:
+            # Capture *any* tool failure as ``ToolCall.error`` so a transient
+            # error (e.g. PubMed timeout, network blip) does not blow up the
+            # outer runner's ``except Exception: continue`` and discard the
+            # entire sample. Keyboard / system-exit signals still propagate.
             return ToolCall(
                 step=step,
                 name=name,

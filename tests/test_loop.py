@@ -241,6 +241,34 @@ def test_linf_loop_seed_makes_runs_deterministic():
     assert not torch.equal(a.delta, c.delta), "different seeds must diverge"
 
 
+@pytest.mark.parametrize("n_iter", [0, -1])
+def test_linf_pgd_config_rejects_non_positive_n_iter(n_iter: int) -> None:
+    """BUG_HUNT n_iter-zero: ``n_iter <= 0`` triggers an empty ``loss_traj``
+    and ``loss_traj[-1]`` IndexError inside the restart loop. Reject at
+    config construction so the failure surfaces at the caller, not at an
+    inscrutable list-index error several frames deep."""
+    with pytest.raises(ValueError, match="n_iter"):
+        LinfPGDConfig(
+            epsilon=_LINF_EPSILON_8,
+            alpha=_LINF_EPSILON_8 / 4.0,
+            n_iter=n_iter,
+            n_restarts=1,
+        )
+
+
+@pytest.mark.parametrize("n_restarts", [0, -1])
+def test_linf_pgd_config_rejects_non_positive_n_restarts(n_restarts: int) -> None:
+    """``n_restarts <= 0`` leaves ``best=None`` and trips the ``assert``
+    at the end of ``linf_pgd_loop``. Reject at config construction."""
+    with pytest.raises(ValueError, match="n_restarts"):
+        LinfPGDConfig(
+            epsilon=_LINF_EPSILON_8,
+            alpha=_LINF_EPSILON_8 / 4.0,
+            n_iter=1,
+            n_restarts=n_restarts,
+        )
+
+
 @pytest.mark.smoke
 def test_linf_loop_static_metadata_passthrough():
     vlm = _LinearStubVLM()

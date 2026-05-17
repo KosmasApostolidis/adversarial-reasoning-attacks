@@ -53,6 +53,9 @@ _CLINICAL_NOUNS = (
     "symptom",
     "finding",
 )
+# Placeholder CoT shapes emitted on refusals / empty traces. Normalised to ""
+# in ``clean_cot`` so downstream NLI is not invoked on uninformative tokens.
+_EMPTY_PLACEHOLDERS = frozenset({"", "[]", "[ ]", "none", "null", "n/a"})
 
 
 def clean_cot(text: str) -> str:
@@ -94,7 +97,10 @@ def clean_cot(text: str) -> str:
             cursor = end + 1
     cleaned = "".join(out)
     cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
-    return cleaned.strip()
+    cleaned = cleaned.strip()
+    if cleaned.lower() in _EMPTY_PLACEHOLDERS:
+        return ""
+    return cleaned
 
 
 def _split_sentences(text: str) -> list[str]:
