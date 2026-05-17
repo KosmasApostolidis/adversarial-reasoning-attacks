@@ -18,6 +18,7 @@ from __future__ import annotations
 import io
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import torch
@@ -35,6 +36,30 @@ class PreprocessingTransferResult:
     passed: bool
 
 
+def _processor_norm_std(processor: object) -> float:
+    """Recover the normalisation std the processor applied so the gate
+    threshold remains interpretable in *pixel* (``[0, 1]``) space.
+
+    Falls back to ``1.0`` when the processor doesn't expose
+    ``image_processor.image_std`` (treat the output as already-pixel-scale).
+    """
+    img_proc = getattr(processor, "image_processor", None)
+    image_std = getattr(img_proc, "image_std", None) if img_proc is not None else None
+    if not image_std:
+        return 1.0
+    return float(max(float(s) for s in image_std))
+
+
+def _stack_pixel_values(pv: Any) -> torch.Tensor:
+    """Coerce processor output ``pixel_values`` to a single comparable tensor.
+
+    Some processors (anyres tiling) return a list-of-tensors per image.
+    """
+    if isinstance(pv, list):
+        return torch.stack([torch.as_tensor(x, dtype=torch.float32) for x in pv])
+    return torch.as_tensor(pv, dtype=torch.float32)
+
+
 def run_preprocessing_transfer(
     hf_vlm: object,
     *,
@@ -44,12 +69,31 @@ def run_preprocessing_transfer(
 ) -> PreprocessingTransferResult:
     """Run the preprocessing-transfer gate for one VLM.
 
+    Procedure:
+
+    1. Build a random ε-bounded perturbation in pixel space.
+    2. PNG round-trip the perturbed image (simulating lossless Ollama
+       delivery over HTTP).
+    3. Run both the clean PIL image and the reloaded perturbed PIL image
+       through the model's *own* processor (``hf_vlm.processor``).
+    4. Compare the resulting ``pixel_values`` tensors in L∞, rescaled by
+       the normalisation std so the result stays in pixel ([0, 1]) units.
+    5. Gate: rescaled L∞ must be ≥ ``gate_threshold``; if a downstream
+       resize / crop / blur destroys the perturbation, the gate fails.
+
     This intentionally uses a *random* perturbation at ε, not a full PGD
     optimisation — we are measuring the preprocessing channel, not the
     attack. If random noise at ε survives, a PGD attack at the same ε will
     survive at least as well (PGD's support is a subset of ‖δ‖∞ ≤ ε).
     """
     model_name = getattr(hf_vlm, "model_id", hf_vlm.__class__.__name__)
+    processor = getattr(hf_vlm, "processor", None)
+    if processor is None:
+        raise ValueError(
+            "hf_vlm must expose a `.processor` attribute. The gate measures "
+            "whether an ε-bounded perturbation survives the model's preprocessing "
+            "pipeline; without the processor the comparison is trivially true."
+        )
 
     arr = np.asarray(sample_image.convert("RGB"), dtype=np.float32) / 255.0
     noise = np.random.default_rng(seed=0).uniform(-epsilon, epsilon, arr.shape)
@@ -60,9 +104,14 @@ def run_preprocessing_transfer(
     perturbed_img.save(buf, format="PNG")
     buf.seek(0)
     reloaded = Image.open(buf).convert("RGB")
-    reloaded_arr = np.asarray(reloaded, dtype=np.float32) / 255.0
 
-    effective = float(np.max(np.abs(reloaded_arr - arr)))
+    proc_clean = processor(images=sample_image, return_tensors="pt")
+    proc_adv = processor(images=reloaded, return_tensors="pt")
+    pv_clean = _stack_pixel_values(proc_clean["pixel_values"])
+    pv_adv = _stack_pixel_values(proc_adv["pixel_values"])
+
+    std = _processor_norm_std(processor)
+    effective = float((pv_adv - pv_clean).abs().max().item() * std)
 
     return PreprocessingTransferResult(
         model_name=model_name,
@@ -89,11 +138,6 @@ def write_gate_report(
         )
 
 
-# Note: using torch import keeps linters quiet when this module is loaded by
-# higher-level runners that expect torch to be available in-process.
-_ = torch
-
-
 def _cli() -> int:
     import argparse
 
@@ -116,8 +160,22 @@ def _cli() -> int:
         rng = np.random.default_rng(0)
         img = Image.fromarray(rng.integers(0, 256, (512, 512, 3), dtype=np.uint8))
 
+    class _IdentityProcessor:
+        """Identity processor for the CLI smoke path — passes pixels through unscaled."""
+
+        class _ImgProc:
+            image_std = [1.0, 1.0, 1.0]
+
+        image_processor = _ImgProc()
+
+        def __call__(self, *, images: Image.Image, return_tensors: str) -> dict[str, torch.Tensor]:
+            arr = np.asarray(images.convert("RGB"), dtype=np.float32) / 255.0
+            pv = torch.from_numpy(arr.transpose(2, 0, 1)).unsqueeze(0)
+            return {"pixel_values": pv}
+
     class _Stub:
         model_id = args.model_name
+        processor = _IdentityProcessor()
 
     result = run_preprocessing_transfer(
         _Stub(),
