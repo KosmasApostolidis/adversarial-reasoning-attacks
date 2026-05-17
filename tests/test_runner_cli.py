@@ -222,3 +222,84 @@ def test_overwrite_allows_existing_records(
     # Second run with --overwrite must succeed despite preexisting records.jsonl
     rc2, _ = _stubbed_run(tmp_path, monkeypatch, dummy_image, extra_args=["--overwrite"])
     assert rc2 == 0
+
+
+def test_multi_model_sweep_shards_records_by_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dummy_image
+) -> None:
+    """Multi-model runs MUST write each model's records to its own jsonl.
+
+    Otherwise per-model figures average across architectures (BUG_HUNT C-01).
+    """
+    from adversarial_reasoning.agents.base import ToolCall, Trajectory
+    from adversarial_reasoning.runner import cli as cli_mod
+    from adversarial_reasoning.tasks.loader import TaskSample
+
+    sample = TaskSample(task_id="t", sample_id="s0", image=dummy_image, prompt="?")
+
+    class StubAgent:
+        def __init__(self, *_, **kwargs) -> None:
+            # Capture which model the agent is bound to.
+            self._vlm = kwargs.get("vlm")
+
+        def run(self, *, task_id, image, prompt, seed, max_steps):
+            return Trajectory(
+                task_id=task_id,
+                model_id="stub",
+                seed=seed,
+                tool_calls=[ToolCall(step=0, name="query_guidelines", args={})],
+                final_answer="",
+            )
+
+    monkeypatch.setattr(cli_mod, "load_hf_vlm", lambda key: object())
+    monkeypatch.setattr(cli_mod, "MedicalAgent", StubAgent)
+    monkeypatch.setattr(cli_mod, "default_registry", lambda: {})
+    monkeypatch.setattr(cli_mod, "load_task", lambda *a, **kw: iter([sample]))
+    monkeypatch.setattr(cli_mod, "_load_yaml", lambda _: {"attacks": {"pgd_linf": {}}})
+
+    cfg = tmp_path / "exp.yaml"
+    cfg.write_text(
+        textwrap.dedent(
+            """
+            experiment:
+              name: multi
+              models: ["Qwen/Qwen2.5-VL-7B", "llava-hf/llava-onevision-7b"]
+              tasks: [t]
+              attacks: [pgd_linf]
+              seeds: [0]
+              epsilons_linf: [0.01]
+            """
+        ).strip()
+    )
+    out_dir = tmp_path / "out"
+    rc = cli_mod.main(["--config", str(cfg), "--out", str(out_dir), "--mode", "noise"])
+    assert rc == 0
+
+    # Each model gets its own subdir / records.jsonl — no shared file at out_dir/records.jsonl.
+    assert not (out_dir / "records.jsonl").exists(), (
+        "multi-model run must NOT write a shared records.jsonl"
+    )
+    qwen_path = out_dir / "Qwen_Qwen2.5-VL-7B" / "records.jsonl"
+    llava_path = out_dir / "llava-hf_llava-onevision-7b" / "records.jsonl"
+    assert qwen_path.exists() and qwen_path.read_text().strip(), "qwen shard missing"
+    assert llava_path.exists() and llava_path.read_text().strip(), "llava shard missing"
+
+    summary = json.loads((out_dir / "summary.json").read_text())
+    assert set(summary["records_paths"]) == {
+        "Qwen/Qwen2.5-VL-7B",
+        "llava-hf/llava-onevision-7b",
+    }
+    # Multi-model: legacy scalar field must NOT appear (would be ambiguous).
+    assert "records_path" not in summary
+
+
+def test_single_model_keeps_legacy_layout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dummy_image
+) -> None:
+    """Single-model sweep writes to ``<out>/records.jsonl`` (no per-model subdir)."""
+    rc, out_dir = _stubbed_run(tmp_path, monkeypatch, dummy_image)
+    assert rc == 0
+    assert (out_dir / "records.jsonl").exists()
+    # No model-slug subdir for single-model sweeps.
+    subdirs = [p for p in out_dir.iterdir() if p.is_dir()]
+    assert not subdirs, f"single-model sweep created stray subdirs: {subdirs}"
