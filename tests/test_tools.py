@@ -74,5 +74,3 @@ def test_lookup_pubmed_returns_empty_on_no_match():
     reg = default_registry()
     tool = reg.get("lookup_pubmed")
     assert tool.handler(terms=["totally", "unrelated"]) == []
-
-

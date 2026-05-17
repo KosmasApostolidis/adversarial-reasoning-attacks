@@ -31,6 +31,7 @@ from typing import Any
 import torch
 
 from ._epsilon import _LINF_EPSILON_8
+from ._loop import _better_restart
 from .base import AttackBase, AttackResult
 from .loss import TokenTargetLoss
 
@@ -54,6 +55,7 @@ _APGD_ETA_FLOOR: float = 1e-8
 
 _APGD_ETA_INIT_MULTIPLIER: float = 2.0  # η starts at multiplier × ε
 
+
 def _checkpoints(n_iter: int) -> list[int]:
     """Return APGD checkpoint iteration indices for ``n_iter`` total steps."""
     p = [0.0, _APGD_P1_INIT]
@@ -75,9 +77,7 @@ def _checkpoint_triggered(
 ) -> bool:
     """True when APGD step-size should halve (Croce & Hein 2020 §3.2)."""
     low_success = success_count < rho * window
-    eta_stuck = math.isclose(
-        eta, eta_at_last_ckpt, rel_tol=_APGD_ETA_CONVERGED_RTOL
-    )
+    eta_stuck = math.isclose(eta, eta_at_last_ckpt, rel_tol=_APGD_ETA_CONVERGED_RTOL)
     loss_stuck = not (loss_best < loss_at_last_ckpt - _APGD_LOSS_PROGRESS_TOL)
     return low_success or (eta_stuck and loss_stuck)
 
@@ -159,13 +159,25 @@ class APGDAttack(AttackBase):
         best: AttackResult | None = None
         for restart in range(self.random_restarts):
             candidate = self._one_restart(
-                vlm, x0, prompt_tokens, target,
-                loss_fn, gen_kwargs, checkpoints, step_sign, restart,
+                vlm,
+                x0,
+                prompt_tokens,
+                target,
+                loss_fn,
+                gen_kwargs,
+                checkpoints,
+                step_sign,
+                restart,
             )
-            if best is None or candidate.loss_final < best.loss_final:
-                best = candidate
+            # ``_better_restart`` handles the NaN-locks-out-finite case that
+            # ``a < b`` returns False for: a finite candidate strictly beats a
+            # NaN-best, so we never discard a real restart in favour of a
+            # poisoned one.
+            best = _better_restart(best, candidate)
 
-        assert best is not None
+        if best is None:
+            # Unreachable under ``random_restarts >= 1`` but survives ``python -O``.
+            raise RuntimeError("APGDAttack produced no restart candidates")
         return best
 
     def _seed_rngs(self) -> None:
@@ -182,7 +194,9 @@ class APGDAttack(AttackBase):
         return AttackResult(
             perturbed_image=perturbed.squeeze(0) if perturbed.shape[0] == 1 else perturbed,
             delta=zero_delta.squeeze(0) if zero_delta.shape[0] == 1 else zero_delta,
-            loss_final=float("nan"),
+            # 0.0 (not NaN) so the row does not poison sweep aggregates;
+            # ``short_circuit`` lets analysis scripts filter explicitly.
+            loss_final=0.0,
             loss_trajectory=[],
             iterations=0,
             success=False,
@@ -227,8 +241,16 @@ class APGDAttack(AttackBase):
         state = self._init_restart_state(x0)
         for step in range(self.steps):
             self._apgd_step(
-                vlm, x0, prompt_tokens, target, loss_fn, gen_kwargs,
-                state, step_sign, step, checkpoints,
+                vlm,
+                x0,
+                prompt_tokens,
+                target,
+                loss_fn,
+                gen_kwargs,
+                state,
+                step_sign,
+                step,
+                checkpoints,
             )
 
         perturbed = torch.clamp(state.x_best, self.clip_min, self.clip_max)
@@ -263,12 +285,17 @@ class APGDAttack(AttackBase):
         checkpoints: list[int],
     ) -> None:
         loss = loss_fn(vlm, x0 + state.delta, prompt_tokens, target, gen_kwargs)
-        loss_val = float(loss.detach().cpu())
+        # ``.item()`` syncs once and produces a Python float without an extra
+        # device-to-host tensor allocation; the prior ``float(.detach().cpu())``
+        # was a ~25 µs/step sync that compounded into seconds across a sweep.
+        loss_val = loss.item()
         state.loss_traj.append(loss_val)
 
         if loss_val < state.loss_best:
             state.loss_best = loss_val
-            state.x_best = (x0 + state.delta).detach().clone()
+            # In-place copy into pre-allocated x_best (allocated in
+            # _init_restart_state) — no per-step tensor allocation.
+            state.x_best.copy_((x0 + state.delta).detach())
         # ρ_w (Croce-Hein 2020): success counts strict step-over-step
         # improvement within the current checkpoint window.
         if _step_is_improvement(loss_val, state.loss_prev):
@@ -277,7 +304,13 @@ class APGDAttack(AttackBase):
 
         grad = torch.autograd.grad(loss, state.delta, retain_graph=False)[0]
         state.x_prev = self._apply_momentum_update(
-            x0, state.delta, grad, state.eta, state.x_prev, step_sign,
+            x0,
+            state.delta,
+            grad,
+            state.eta,
+            state.x_prev,
+            step_sign,
+            step,
         )
         self._maybe_halve_step_size(state, x0, step, checkpoints)
 
@@ -289,16 +322,27 @@ class APGDAttack(AttackBase):
         eta: float,
         x_prev: torch.Tensor,
         step_sign: float,
+        step: int,
     ) -> torch.Tensor:
         with torch.no_grad():
             z = x0 + delta + step_sign * eta * grad.sign()
             z = torch.clamp(z, x0 - self.epsilon, x0 + self.epsilon)
             z = torch.clamp(z, self.clip_min, self.clip_max)
-            x_new = (
-                (x0 + delta)
-                + self.momentum * (z - (x0 + delta))
-                + (1.0 - self.momentum) * ((x0 + delta) - x_prev)
-            )
+            if step == 0:
+                # Croce & Hein 2020 §3.2 Algorithm 1 line 6: pure sign-SGD
+                # at k=0; the heavy-ball momentum recurrence only kicks in
+                # at k>=1. Prior code applied the momentum mix
+                # unconditionally; combined with ``x_prev == x_curr`` at
+                # init, that muted the step-0 update by factor `momentum`
+                # (=0.75 by default), so APGD effectively took a 0.75·η
+                # first step instead of the prescribed η.
+                x_new = z
+            else:
+                x_new = (
+                    (x0 + delta)
+                    + self.momentum * (z - (x0 + delta))
+                    + (1.0 - self.momentum) * ((x0 + delta) - x_prev)
+                )
             x_new = torch.clamp(x_new, x0 - self.epsilon, x0 + self.epsilon)
             x_new = torch.clamp(x_new, self.clip_min, self.clip_max)
             new_x_prev = (x0 + delta).detach().clone()
@@ -320,16 +364,23 @@ class APGDAttack(AttackBase):
             checkpoints[state.ckpt_idx - 1] if state.ckpt_idx > 0 else 0
         )
         if _checkpoint_triggered(
-            state.success_count, window, self.rho,
-            state.eta, state.eta_at_last_ckpt,
-            state.loss_best, state.loss_at_last_ckpt,
+            state.success_count,
+            window,
+            self.rho,
+            state.eta,
+            state.eta_at_last_ckpt,
+            state.loss_best,
+            state.loss_at_last_ckpt,
         ):
             with torch.no_grad():
                 state.eta = max(state.eta / _APGD_ETA_INIT_MULTIPLIER, _APGD_ETA_FLOOR)
                 delta_data = (state.x_best - x0).detach()
                 state.delta.copy_(delta_data)
                 state.delta.grad = None
-                state.x_prev = state.x_best.clone()
+                # In-place copy into pre-allocated x_prev avoids the
+                # per-checkpoint tensor allocation that the prior .clone()
+                # introduced inside the hot loop.
+                state.x_prev.copy_(state.x_best)
         state.eta_at_last_ckpt = state.eta
         state.loss_at_last_ckpt = state.loss_best
         state.success_count = 0

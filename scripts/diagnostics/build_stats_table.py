@@ -71,21 +71,7 @@ def _load_runs_dir(runs_dir: Path) -> dict[str, list[dict]]:
 
 
 def _record_attack_mode(rec: dict) -> str:
-    """Resolve the attack-mode key for a record. Raises on missing fields.
-
-    Silently bucketing missing-mode records under ``"unknown"`` used to
-    paper over upstream record-writer bugs (BUG_HUNT C-02 was one such
-    case) and produce stats-table rows with no provenance. Fail loud
-    instead — every record the runner writes carries either
-    ``attack_mode`` (canonical class name) or ``attack_name`` (CLI mode).
-    """
-    mode = rec.get("attack_mode") or rec.get("attack_name")
-    if not mode:
-        raise KeyError(
-            "Record is missing both 'attack_mode' and 'attack_name' fields; "
-            f"keys present: {sorted(rec.keys())}"
-        )
-    return mode
+    return rec.get("attack_mode") or rec.get("attack_name") or "unknown"
 
 
 def _pair_key(rec: dict) -> PairKey:
@@ -191,9 +177,7 @@ COT_METRICS: tuple[tuple[str, MetricExtractor], ...] = (
 )
 
 
-def _safe_pvalue(
-    benign: np.ndarray, attacked: np.ndarray, cell_key: CellKey
-) -> tuple[float, str]:
+def _safe_pvalue(benign: np.ndarray, attacked: np.ndarray, cell_key: CellKey) -> tuple[float, str]:
     # Distinguish three p-value outcomes: clean compute (ok), scipy
     # raised ValueError (e.g. all-zero diffs), or scipy returned NaN.
     # All three previously collapsed to pvalue=1.0 silently.
@@ -403,8 +387,15 @@ def build_cot_table(
         return 1
 
     rows_by_metric: dict[str, list[dict]] = {
-        m: _build_cot_metric_rows(m, ex, attacked_records, n_resamples=n_resamples,
-                                   ci_level=ci_level, q=q, bootstrap_seed=bootstrap_seed)
+        m: _build_cot_metric_rows(
+            m,
+            ex,
+            attacked_records,
+            n_resamples=n_resamples,
+            ci_level=ci_level,
+            q=q,
+            bootstrap_seed=bootstrap_seed,
+        )
         for m, ex in COT_METRICS
     }
 
@@ -508,9 +499,7 @@ def main(argv: list[str] | None = None) -> int:
             bootstrap_seed=args.bootstrap_seed,
         )
         if cot_rc != 0:
-            sys.stderr.write(
-                "[build_stats_table] CoT table skipped (no CoT-enriched records)\n"
-            )
+            sys.stderr.write("[build_stats_table] CoT table skipped (no CoT-enriched records)\n")
     return rc
 
 

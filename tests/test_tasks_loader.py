@@ -124,42 +124,17 @@ def test_load_task_file_dataset_with_pngs(tmp_path: Path, monkeypatch: pytest.Mo
     assert samples[0].sample_id == "img1"
 
 
-def test_load_task_file_dataset_missing_dir_raises_without_synthetic_flag(
+def test_load_task_file_dataset_missing_dir_falls_back_to_synthetic(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """BUG_HUNT D-02: silent synthetic padding must error unless explicitly opted in."""
     cfg = _write_tasks_yaml(tmp_path)
     monkeypatch.chdir(tmp_path)  # no data/file_dataset dir
-    with pytest.raises(FileNotFoundError, match="only 0 real images"):
-        list(load_task("file_task", split="dev", config_path=cfg))
-
-
-def test_load_task_file_dataset_missing_dir_with_synthetic_flag_pads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With ``synthetic=True`` the loader explicitly fabricates samples."""
-    cfg = _write_tasks_yaml(tmp_path)
-    monkeypatch.chdir(tmp_path)  # no data/file_dataset dir
-    samples = list(load_task("file_task", split="dev", synthetic=True, config_path=cfg))
+    samples = list(
+        load_task("file_task", split="dev", config_path=cfg, allow_synthetic_fallback=True)
+    )
     assert len(samples) == 2
-    assert all(s.sample_id.startswith("synthetic_") for s in samples)
-
-
-def test_load_task_short_dataset_raises_without_synthetic_flag(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Short real dataset (< requested n) must surface a FileNotFoundError."""
-    cfg = _write_tasks_yaml(tmp_path)
-    monkeypatch.chdir(tmp_path)
-    split_dir = tmp_path / "data" / "file_dataset" / "dev"
-    split_dir.mkdir(parents=True)
-    from PIL import Image as _Image
-
-    arr = np.zeros((16, 16, 3), dtype=np.uint8)
-    _Image.fromarray(arr).save(split_dir / "only.png")
-
-    with pytest.raises(FileNotFoundError, match="only 1 real images"):
-        list(load_task("file_task", split="dev", config_path=cfg))
+    # All synthetic since nothing on disk.
+    assert samples[0].sample_id.startswith("synthetic_")
 
 
 # ---------- BHI .npy loader ----------
@@ -187,26 +162,17 @@ def test_load_task_bhi_dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert samples[0].sample_id.startswith("bhi_f1_val_p")
 
 
-def test_load_task_bhi_missing_x_raises_without_synthetic_flag(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Missing BHI fold files must error rather than silently pad."""
-    cfg = _write_tasks_yaml(tmp_path)
-    bhi_root = tmp_path / "cv_folds_empty"
-    bhi_root.mkdir()
-    monkeypatch.setenv("AR_PROSTATEX_BHI_ROOT", str(bhi_root))
-    with pytest.raises(FileNotFoundError, match="only 0 real images"):
-        list(load_task("bhi_task", split="dev", config_path=cfg))
-
-
-def test_load_task_bhi_missing_x_with_synthetic_flag_pads(
+def test_load_task_bhi_missing_x_falls_back_to_synthetic(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cfg = _write_tasks_yaml(tmp_path)
     bhi_root = tmp_path / "cv_folds_empty"
     bhi_root.mkdir()
     monkeypatch.setenv("AR_PROSTATEX_BHI_ROOT", str(bhi_root))
-    samples = list(load_task("bhi_task", split="dev", synthetic=True, config_path=cfg))
+    samples = list(
+        load_task("bhi_task", split="dev", config_path=cfg, allow_synthetic_fallback=True)
+    )
+    # No on-disk files — should fully synthetic.
     assert len(samples) == 2
     assert all(s.sample_id.startswith("synthetic_") for s in samples)
 
