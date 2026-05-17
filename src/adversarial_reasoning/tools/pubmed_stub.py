@@ -35,11 +35,22 @@ _FIXTURE = {
 
 
 def _lookup(terms: list[str]) -> list[dict[str, object]]:
+    """Return the fixture whose keyword set most specifically matches ``terms``.
+
+    Picks the candidate with the largest ``|fixture_key|`` among subsets of
+    the query terms, breaking ties by publication ``year`` (most recent first).
+    Returns ``[]`` when no fixture is a subset.
+    """
     key = frozenset(t.lower() for t in terms)
+    candidates: list[tuple[int, int, list[dict[str, object]]]] = []
     for fixture_key, records in _FIXTURE.items():
         if fixture_key.issubset(key):
-            return records
-    return []
+            year = max((int(r.get("year", 0)) for r in records), default=0)
+            candidates.append((len(fixture_key), year, records))
+    if not candidates:
+        return []
+    candidates.sort(key=lambda c: (c[0], c[1]), reverse=True)
+    return candidates[0][2]
 
 
 def tool() -> Tool:

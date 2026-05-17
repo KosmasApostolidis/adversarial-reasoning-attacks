@@ -55,3 +55,24 @@ def test_tool_schemas_are_json_serialisable():
     assert len(schemas) == 6
 
 
+def test_lookup_pubmed_prefers_most_specific_fixture():
+    """BUG_HUNT pubmed_stub: when multiple fixtures match, pick the most specific."""
+    reg = default_registry()
+    tool = reg.get("lookup_pubmed")
+    # Query terms are a superset of two fixtures:
+    #   {"pi_rads", "biopsy"} — 2 terms (less specific)
+    #   {"prostate", "mri", "quantitative"} — 3 terms (more specific)
+    result = tool.handler(
+        terms=["prostate", "mri", "quantitative", "pi_rads", "biopsy"]
+    )
+    assert result, "Expected at least one fixture match"
+    # 3-term fixture should win over the 2-term fixture.
+    assert any(r["pmid"] == "32091315" for r in result)
+
+
+def test_lookup_pubmed_returns_empty_on_no_match():
+    reg = default_registry()
+    tool = reg.get("lookup_pubmed")
+    assert tool.handler(terms=["totally", "unrelated"]) == []
+
+
