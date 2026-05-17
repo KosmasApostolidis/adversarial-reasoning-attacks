@@ -151,8 +151,14 @@ class TrajectoryDriftLoss:
         logits = vlm.forward_with_logits(perturbed_pixels, input_ids, **gen_kwargs)
         sliced = _logits_for_target(logits, self.t_prompt, self.t_target)
         log_attacked = F.log_softmax(sliced, dim=-1)
-        kl = F.kl_div(log_attacked, self.p_benign, reduction="batchmean")
-        return -kl  # ascent on -KL ⇒ KL diverges
+        # ``F.kl_div(input, target)`` is ``Σ target · (log target − input)``; with
+        # ``input=log_attacked, target=p_benign`` that evaluates to
+        # ``KL(p_benign ‖ p_attacked)`` — the *reverse* of the documented
+        # objective. Compute ``KL(p_attacked ‖ p_benign)`` directly instead.
+        p_attacked = log_attacked.exp()
+        log_benign = self.p_benign.clamp_min(torch.finfo(self.p_benign.dtype).tiny).log()
+        kl = (p_attacked * (log_attacked - log_benign)).sum(dim=-1).mean()
+        return -kl  # ascent on -KL ⇒ KL(p_attacked ‖ p_benign) diverges
 
 
 __all__ = [
