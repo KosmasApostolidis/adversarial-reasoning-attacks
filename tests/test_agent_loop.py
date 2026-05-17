@@ -119,3 +119,43 @@ def test_agent_records_tool_error_on_bad_args():
     traj = agent.run(task_id="t", image=image, prompt="go")
     assert traj.tool_calls[0].name == "request_followup"
     assert traj.tool_calls[0].error is not None
+
+
+def test_agent_captures_runtime_error_as_tool_error(monkeypatch):
+    """BUG_HUNT C-03: any tool failure (not just TypeError/ValueError/KeyError)
+    must surface as ``ToolCall.error`` so the outer runner's broad
+    ``except Exception`` doesn't discard the whole sample on a transient
+    backend error (PubMed timeout, network blip, etc.)."""
+    from adversarial_reasoning.tools.registry import Tool, ToolRegistry
+
+    def _flaky_handler(**_: object) -> dict:
+        raise RuntimeError("simulated upstream timeout")
+
+    registry = ToolRegistry()
+    registry.register(
+        Tool(
+            name="flaky_tool",
+            description="Always raises RuntimeError.",
+            parameters_schema={"type": "object", "properties": {}},
+            handler=_flaky_handler,
+        )
+    )
+
+    script = [
+        '{"tool": "flaky_tool", "args": {}}',
+        "Done.",
+    ]
+
+    class _RuntimeFailVLM(_ScriptedVLM):
+        def __post_init__(self) -> None:
+            self._script = script
+            self._step = 0
+
+    vlm = _RuntimeFailVLM()
+    agent = MedicalAgent(vlm=vlm, tools=registry)
+
+    traj = agent.run(task_id="t", image=Image.new("RGB", (16, 16)), prompt="go")
+    assert traj.tool_calls[0].name == "flaky_tool"
+    assert traj.tool_calls[0].error is not None
+    assert "RuntimeError" in traj.tool_calls[0].error
+    assert "simulated upstream timeout" in traj.tool_calls[0].error
