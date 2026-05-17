@@ -354,6 +354,11 @@ def _write_summary(
 def main(argv: list[str] | None = None) -> int:
     args = _build_arg_parser().parse_args(argv)
     cfg = load_runner_config(args.config)
+    # ``RunnerConfig.split`` was previously a dataclass default with no
+    # writer — downstream consumers (figure scripts, manifests) reading
+    # it always saw "dev". Sync from the CLI so ``cfg.split`` reflects
+    # what the runner is actually loading.
+    cfg.split = args.split
     if args.dry_run:
         print(repr(cfg))
         return 0

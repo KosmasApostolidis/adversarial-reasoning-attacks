@@ -99,6 +99,22 @@ def test_bad_config_path_raises(tmp_path: Path) -> None:
         cli.main(["--config", str(bogus), "--dry-run"])
 
 
+def test_cli_split_flag_writes_to_cfg_split(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """BUG_HUNT cfg.split: ``--split`` must populate ``cfg.split``.
+
+    Previously the dataclass field was a write-only default; downstream
+    consumers reading ``cfg.split`` always saw ``"dev"`` regardless of the
+    CLI flag.
+    """
+    cfg = _write_minimal_config(tmp_path)
+    rc = cli.main(["--config", str(cfg), "--split", "test", "--dry-run"])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "split='test'" in out
+
+
 def test_existing_records_without_overwrite_returns_one(tmp_path: Path) -> None:
     cfg = _write_minimal_config(tmp_path)
     out_dir = tmp_path / "out"
