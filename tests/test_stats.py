@@ -69,3 +69,42 @@ def test_benjamini_hochberg_rejects_q_out_of_range():
         benjamini_hochberg(p, q=-0.1)
     with pytest.raises(ValueError, match=r"q must be in"):
         benjamini_hochberg(p, q=1.5)
+
+
+def test_benjamini_hochberg_matches_statsmodels_on_tie_boundary():
+    """BUG_HUNT: lock BH tie-handling to the statsmodels reference.
+
+    The internal step-up uses ``p_sorted <= thresholds`` which includes
+    the tie boundary in the rejection set — the same semantics
+    ``statsmodels.stats.multitest.multipletests(method='fdr_bh')`` uses.
+    Pin the contract so a future ``<`` regression breaks loudly.
+    """
+    from statsmodels.stats.multitest import multipletests
+
+    boundary_cases = [
+        np.array([0.05, 0.05, 0.05, 0.05]),  # all on the boundary at q=0.05
+        np.array([0.01, 0.025, 0.025, 0.04]),  # tie at the 2/4*0.05 line
+        np.array([0.001, 0.04, 0.04, 0.04, 0.04]),  # multi-way tie at 4/5*0.05
+        np.array([0.5, 0.5, 0.5, 0.5]),  # all above threshold — no rejections
+    ]
+    for p in boundary_cases:
+        mine = benjamini_hochberg(p, q=0.05)
+        theirs, *_ = multipletests(p, alpha=0.05, method="fdr_bh")
+        assert (mine == theirs).all(), (
+            f"BH disagreement on {p.tolist()}: mine={mine.tolist()} "
+            f"theirs={theirs.tolist()}"
+        )
+
+
+def test_benjamini_hochberg_matches_statsmodels_random():
+    """Property check: 20 random p-vectors should all match statsmodels."""
+    from statsmodels.stats.multitest import multipletests
+
+    rng = np.random.default_rng(42)
+    for _ in range(20):
+        m = int(rng.integers(5, 60))
+        p = rng.uniform(0.0, 1.0, size=m)
+        q = float(rng.uniform(0.01, 0.5))
+        mine = benjamini_hochberg(p, q=q)
+        theirs, *_ = multipletests(p, alpha=q, method="fdr_bh")
+        assert (mine == theirs).all()
