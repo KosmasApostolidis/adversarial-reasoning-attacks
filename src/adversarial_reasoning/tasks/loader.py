@@ -167,6 +167,14 @@ def load_task(
         real: list[tuple[str, Image.Image]] = []
     else:
         real = _dataset_images(dataset, split, count, cfg=cfg)
+        if len(real) < count:
+            raise FileNotFoundError(
+                f"Task {task_id!r} requested {count} samples from "
+                f"dataset={dataset!r} split={split!r}, but only "
+                f"{len(real)} real images were found. Re-run with "
+                "synthetic=True (or --synthetic on the CLI) to "
+                "explicitly pad with deterministic synthetic images."
+            )
 
     for i in range(count):
         if i < len(real):
