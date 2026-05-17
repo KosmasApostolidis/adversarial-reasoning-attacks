@@ -26,6 +26,18 @@ def _write_models_yaml(tmp_path: Path) -> Path:
               qwen_x:
                 family: qwen_vl
                 hf_id: dummy/qwen
+              qwen_fp16:
+                family: qwen_vl
+                hf_id: dummy/qwen-fp16
+                torch_dtype: float16
+              qwen_bf16:
+                family: qwen_vl
+                hf_id: dummy/qwen-bf16
+                torch_dtype: bfloat16
+              qwen_bad_dtype:
+                family: qwen_vl
+                hf_id: dummy/qwen-bad
+                torch_dtype: not_a_dtype
               llava_x:
                 family: llava_next
                 hf_id: dummy/llava
@@ -110,3 +122,47 @@ def test_load_ollama_vlm_missing_tag_raises(tmp_path: Path) -> None:
     cfg = _write_models_yaml(tmp_path)
     with pytest.raises(NotImplementedError, match="No Ollama image"):
         loader_mod.load_ollama_vlm("no_ollama", config_path=cfg)
+
+
+def test_dispatch_passes_torch_dtype_float16(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """BUG_HUNT B-04: torch_dtype from YAML must reach the wrapper kwargs."""
+    import torch
+
+    cfg = _write_models_yaml(tmp_path)
+    cls = _patch_family(monkeypatch, "qwen_vl", "QwenVL")
+    loader_mod.load_hf_vlm("qwen_fp16", config_path=cfg)
+    cls.assert_called_once()
+    kwargs = cls.call_args.kwargs
+    assert kwargs["torch_dtype"] == torch.float16
+    assert kwargs["hf_id"] == "dummy/qwen-fp16"
+
+
+def test_dispatch_passes_torch_dtype_bfloat16(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import torch
+
+    cfg = _write_models_yaml(tmp_path)
+    cls = _patch_family(monkeypatch, "qwen_vl", "QwenVL")
+    loader_mod.load_hf_vlm("qwen_bf16", config_path=cfg)
+    kwargs = cls.call_args.kwargs
+    assert kwargs["torch_dtype"] == torch.bfloat16
+
+
+def test_dispatch_omits_torch_dtype_when_unset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When YAML omits torch_dtype, the wrapper's default kicks in (no kwarg)."""
+    cfg = _write_models_yaml(tmp_path)
+    cls = _patch_family(monkeypatch, "qwen_vl", "QwenVL")
+    loader_mod.load_hf_vlm("qwen_x", config_path=cfg)
+    kwargs = cls.call_args.kwargs
+    assert "torch_dtype" not in kwargs
+
+
+def test_dispatch_rejects_unknown_torch_dtype_name(tmp_path: Path) -> None:
+    cfg = _write_models_yaml(tmp_path)
+    with pytest.raises(ValueError, match="Unknown torch dtype name"):
+        loader_mod.load_hf_vlm("qwen_bad_dtype", config_path=cfg)
