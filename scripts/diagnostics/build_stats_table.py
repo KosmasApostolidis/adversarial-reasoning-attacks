@@ -71,7 +71,21 @@ def _load_runs_dir(runs_dir: Path) -> dict[str, list[dict]]:
 
 
 def _record_attack_mode(rec: dict) -> str:
-    return rec.get("attack_mode") or rec.get("attack_name") or "unknown"
+    """Resolve the attack-mode key for a record. Raises on missing fields.
+
+    Silently bucketing missing-mode records under ``"unknown"`` used to
+    paper over upstream record-writer bugs (BUG_HUNT C-02 was one such
+    case) and produce stats-table rows with no provenance. Fail loud
+    instead — every record the runner writes carries either
+    ``attack_mode`` (canonical class name) or ``attack_name`` (CLI mode).
+    """
+    mode = rec.get("attack_mode") or rec.get("attack_name")
+    if not mode:
+        raise KeyError(
+            "Record is missing both 'attack_mode' and 'attack_name' fields; "
+            f"keys present: {sorted(rec.keys())}"
+        )
+    return mode
 
 
 def _pair_key(rec: dict) -> PairKey:

@@ -100,7 +100,18 @@ def test_record_attack_mode_prefers_attack_mode_field() -> None:
     rec = {"attack_mode": "pgd", "attack_name": "pgd_linf"}
     assert bst._record_attack_mode(rec) == "pgd"
     assert bst._record_attack_mode({"attack_name": "pgd_linf"}) == "pgd_linf"
-    assert bst._record_attack_mode({}) == "unknown"
+
+
+def test_record_attack_mode_raises_on_missing_fields() -> None:
+    """BUG_HUNT _record_attack_mode: missing mode fields must fail loud.
+
+    Silently bucketing under ``"unknown"`` used to mask upstream
+    record-writer bugs.
+    """
+    import pytest
+
+    with pytest.raises(KeyError, match="attack_mode"):
+        bst._record_attack_mode({})
 
 
 def test_noise_baseline_averages_across_eps() -> None:
