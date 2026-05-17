@@ -303,3 +303,24 @@ def test_single_model_keeps_legacy_layout(
     # No model-slug subdir for single-model sweeps.
     subdirs = [p for p in out_dir.iterdir() if p.is_dir()]
     assert not subdirs, f"single-model sweep created stray subdirs: {subdirs}"
+
+
+def test_attack_mode_is_canonical_class_name_not_cli_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dummy_image
+) -> None:
+    """``attack_mode`` records the canonical class name (BUG_HUNT C-02).
+
+    Previously the field was the raw ``--mode`` CLI flag, which could
+    drift from the actual attack class label. Pin it to the
+    ``_MODE_TO_CANONICAL_NAME`` map so per-attack BH grouping in
+    build_stats_table stays sound.
+    """
+    rc, out_dir = _stubbed_run(tmp_path, monkeypatch, dummy_image)
+    assert rc == 0
+    rec = json.loads((out_dir / "records.jsonl").read_text().splitlines()[0])
+    # --mode noise ⇒ canonical name "noise_baseline" (NOT the literal "noise")
+    assert rec["attack_mode"] == "noise_baseline", (
+        f"expected canonical 'noise_baseline'; got {rec['attack_mode']!r}"
+    )
+    # attack_name still tracks the YAML config label.
+    assert rec["attack_name"] == "pgd_linf"

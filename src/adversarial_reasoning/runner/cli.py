@@ -27,6 +27,18 @@ from .config import (
 )
 from .records import pair_record
 
+# Canonical attack-class name per ``--mode`` value. Single source of truth for
+# what actually executes — pinning ``attack_mode`` in records to this map keeps
+# the field consistent with the attack instance (BUG_HUNT C-02). For ``noise``
+# there is no attack class; use a stable literal that downstream stats group on.
+_MODE_TO_CANONICAL_NAME: dict[str, str] = {
+    "noise": "noise_baseline",
+    "pgd": "pgd_linf",
+    "apgd": "apgd_linf",
+    "targeted_tool": "targeted_tool_pgd",
+    "trajectory_drift": "trajectory_drift_pgd",
+}
+
 
 def _model_slug(model_key: str) -> str:
     """Filesystem-safe slug for a model identifier.
@@ -171,12 +183,16 @@ def _run_one_attack(
         task_id=task_id,
     )
     ed = trajectory_edit_distance(benign.tool_sequence(), attacked.tool_sequence(), normalize=True)
+    # ``attack_mode`` records the *canonical* class name of the attack that
+    # actually ran (single source of truth: ``_MODE_TO_CANONICAL_NAME[mode]``).
+    # ``attack_name`` keeps the YAML label so config variants of the same
+    # class (e.g. two PGD ε sweeps) stay distinguishable.
     return pair_record(
         model_key=model_key,
         task_id=task_id,
         sample_id=sample.sample_id,
         attack_name=attack_name,
-        attack_mode=mode,
+        attack_mode=_MODE_TO_CANONICAL_NAME[mode],
         epsilon=epsilon,
         seed=seed,
         benign=benign,
