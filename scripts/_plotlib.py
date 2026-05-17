@@ -152,11 +152,15 @@ def step1_flip_rate(recs: list[dict]) -> float:
 
 def bootstrap_ci(
     values: np.ndarray,
-    n_boot: int = 2000,
+    n_boot: int = 10000,
     alpha: float = 0.05,
     seed: int = 0,
 ) -> tuple[float, float]:
     """Percentile bootstrap CI for the mean of ``values``.
+
+    Default ``n_boot=10000`` matches the canonical
+    :func:`adversarial_reasoning.metrics.stats.bootstrap_ci`; smoke /
+    interactive callers can override with a smaller value.
 
     Returns ``(0.0, 0.0)`` for an empty input. Output is always cast to
     Python ``float`` (canonicalizes the legacy ``hero._common`` variant which

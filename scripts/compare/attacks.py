@@ -47,7 +47,7 @@ def _load_records(records_path: Path) -> list[dict]:
 
 
 def _bootstrap_ci(
-    values: np.ndarray, n_boot: int = 1000, alpha: float = 0.05
+    values: np.ndarray, n_boot: int = 10000, alpha: float = 0.05
 ) -> tuple[float, float]:
     if values.size == 0:
         return (0.0, 0.0)
