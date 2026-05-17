@@ -150,6 +150,12 @@ class LlavaNext(VLMBase):
         `image_sizes` for anyres tiling. Caller supplies these via forward_kwargs.
         """
         assert self.model.training is False
+        # Cast pixel_values to the model's dtype: attacks build the adversarial
+        # leaf in fp32, but the model may run fp16/bf16. Recent transformers
+        # versions tightened dtype checks on LlavaProcessor-fed images.
+        model_dtype = getattr(self.model, "dtype", None)
+        if model_dtype is not None and image_tensor.dtype != model_dtype:
+            image_tensor = image_tensor.to(dtype=model_dtype)
         outputs = self.model(
             pixel_values=image_tensor,
             input_ids=input_ids,
