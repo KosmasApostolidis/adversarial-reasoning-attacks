@@ -88,6 +88,23 @@ def test_resolve_epsilons_attacks_yaml_empty_list_falls_back(tmp_path: Path) -> 
     assert eps == cfg.epsilons_linf
 
 
+def test_resolve_epsilons_parses_fraction_strings(tmp_path: Path) -> None:
+    """BUG_HUNT epsilons_linf-normalisation: ``"8/255"`` must be coerced to float."""
+    cfg = load_runner_config(_exp_yaml(tmp_path))
+    attacks_yaml = {"attacks": {"apgd_linf": {"epsilons": ["8/255", "0.0625"]}}}
+    eps = resolve_epsilons(cfg, "apgd_linf", attacks_yaml=attacks_yaml)
+    assert eps == [8.0 / 255.0, 0.0625]
+    assert all(isinstance(e, float) for e in eps)
+
+
+def test_resolve_epsilons_normalises_override_fraction_strings(tmp_path: Path) -> None:
+    """Attack overrides path must also normalise ``"a/b"`` strings."""
+    cfg = load_runner_config(_exp_yaml(tmp_path))
+    cfg.attack_overrides["apgd_linf"] = {"epsilons": ["4/255", 0.05]}
+    eps = resolve_epsilons(cfg, "apgd_linf", attacks_yaml={"attacks": {}})
+    assert eps == [4.0 / 255.0, 0.05]
+
+
 # --------- perturb_noise / perturb dispatcher ---------
 
 
