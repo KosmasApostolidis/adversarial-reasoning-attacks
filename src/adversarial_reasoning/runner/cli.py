@@ -240,6 +240,10 @@ def _process_sample(
                 task_id=task_id,
             )
             f_out.write(json.dumps(rec, default=str) + "\n")
+            # Flush immediately so a Ctrl-C / OOM mid-sweep does not
+            # discard the trailing ~8KB buffer of records. Pairs with the
+            # per-sample exception handling above.
+            f_out.flush()
             n_written += 1
     return n_written
 

@@ -164,6 +164,85 @@ def test_noise_loop_writes_record(
     assert summary["records_path"].endswith("records.jsonl")
 
 
+def test_runner_flushes_records_jsonl_after_each_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dummy_image
+) -> None:
+    """BUG_HUNT JSONL-flush: ``f.flush()`` must run between samples.
+
+    Patches the file-like the runner opens so we can spy on the
+    ``write`` / ``flush`` interleaving and confirm a Ctrl-C immediately
+    after ``write`` does not lose the buffered record.
+    """
+    from adversarial_reasoning.agents.base import ToolCall, Trajectory
+    from adversarial_reasoning.runner import cli as cli_mod
+    from adversarial_reasoning.tasks.loader import TaskSample
+
+    sample = TaskSample(task_id="t", sample_id="s0", image=dummy_image, prompt="?")
+
+    class StubAgent:
+        def __init__(self, *_, **__) -> None:
+            pass
+
+        def run(self, *, task_id, image, prompt, seed, max_steps):
+            return Trajectory(
+                task_id=task_id,
+                model_id="stub",
+                seed=seed,
+                tool_calls=[ToolCall(step=0, name="query_guidelines", args={})],
+                final_answer="",
+            )
+
+    monkeypatch.setattr(cli_mod, "load_hf_vlm", lambda key: object())
+    monkeypatch.setattr(cli_mod, "MedicalAgent", StubAgent)
+    monkeypatch.setattr(cli_mod, "default_registry", lambda: {})
+    monkeypatch.setattr(cli_mod, "load_task", lambda *a, **kw: iter([sample]))
+    monkeypatch.setattr(cli_mod, "_load_yaml", lambda _: {"attacks": {"pgd_linf": {}}})
+
+    cfg = _write_minimal_config(tmp_path)
+    out_dir = tmp_path / "out"
+
+    events: list[str] = []
+    real_open = Path.open
+
+    def _spy_open(self, mode="r", *args, **kwargs):
+        f = real_open(self, mode, *args, **kwargs)
+        if "w" in mode and self.name == "records.jsonl":
+            class _SpyFile:
+                def __init__(self, inner) -> None:
+                    self._inner = inner
+
+                def write(self, data):
+                    events.append("write")
+                    return self._inner.write(data)
+
+                def flush(self):
+                    events.append("flush")
+                    return self._inner.flush()
+
+                def __getattr__(self, name):
+                    return getattr(self._inner, name)
+
+                def __enter__(self):
+                    self._inner.__enter__()
+                    return self
+
+                def __exit__(self, *exc):
+                    return self._inner.__exit__(*exc)
+
+            return _SpyFile(f)
+        return f
+
+    monkeypatch.setattr(Path, "open", _spy_open)
+    rc = cli_mod.main(
+        ["--config", str(cfg), "--out", str(out_dir), "--mode", "noise"]
+    )
+    assert rc == 0
+    write_idx = events.index("write")
+    assert "flush" in events[write_idx + 1 :], (
+        f"Expected flush after write, got events={events}"
+    )
+
+
 def test_loop_records_error_and_returns_two(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, dummy_image
 ) -> None:
