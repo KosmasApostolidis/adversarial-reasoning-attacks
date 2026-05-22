@@ -173,9 +173,12 @@ class InternVL2(VLMBase):
         self._img_context_token_id = self.tokenizer.convert_tokens_to_ids(_IMG_CONTEXT_TOKEN)
         self.model.img_context_token_id = self._img_context_token_id
         self._num_image_token = int(self.model.num_image_token)
-        # Cache once: ``next(self.model.parameters()).dtype`` iterates every
-        # call inside the PGD hot loop (forward × N_iter × N_restarts).
-        self._model_dtype = next(self.model.parameters()).dtype
+
+    @property
+    def _model_dtype(self) -> torch.dtype:
+        # Read live: callers may ``model.to(bfloat16)`` after init (T0/T1/T2 gates,
+        # train.py), and a stale cache would feed fp16 pixels into bf16 conv2d.
+        return next(self.model.parameters()).dtype
 
     def preprocess_image(self, image: Image.Image) -> torch.Tensor:
         tiles = _dynamic_preprocess(

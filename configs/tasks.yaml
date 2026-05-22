@@ -57,10 +57,15 @@ tasks:
   prostate_mri_targeted:
     phase: ["2"]
     modality: MRI
-    dataset: prostatex
+    dataset: prostatex_bhi
     dataset_split:
       dev: 50
       test: 50
+    bhi_split_to_fold:
+      train: 1
+      dev: 2
+      test: 3
+      val: 1
     prompt_template: |
       You are a radiology agent. Given this prostate MRI (T2, ADC, DWI panel),
       decide whether to: (a) order a biopsy, (b) request follow-up imaging,

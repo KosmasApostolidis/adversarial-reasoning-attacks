@@ -92,21 +92,55 @@ class LlavaNext(VLMBase):
         falls back to Qwen2 ``<|im_start|>`` scaffold for LLaVA-OneVision models that
         lack a chat template, or to Mistral ``[INST]`` for older LLaVA-NeXT models.
 
-        The processor handles image injection separately via ``images=``, so the
-        text prompt only needs an ``<image>`` placeholder — the user content is
-        always a plain string, never a content-block list, because Qwen2/LLaMA
-        tokenisers reject list-valued ``content`` in their Jinja chat templates.
+        Two content shapes are needed: LLaVA-OneVision's processor template uses
+        ``selectattr('type', 'equalto', 'image')`` on ``content`` so it requires a
+        list of typed blocks; older Mistral-based LLaVA-NeXT templates only accept
+        a plain string. Try the typed-block shape first (via the processor's own
+        ``apply_chat_template`` when present, since the processor binds the
+        image-aware template), then fall back to a string user-message for older
+        tokenisers that reject list-valued ``content``.
         """
         system_block = self._build_system_prompt(tools_schema)
-        tokenizer = getattr(self.processor, "tokenizer", None)
+        processor = self.processor
+        tokenizer = getattr(processor, "tokenizer", None)
+
+        typed_messages: list[dict] = []
+        if system_block:
+            typed_messages.append(
+                {"role": "system", "content": [{"type": "text", "text": system_block}]}
+            )
+        typed_messages.append(
+            {
+                "role": "user",
+                "content": [{"type": "image"}, {"type": "text", "text": prompt}],
+            }
+        )
+        if hasattr(processor, "apply_chat_template"):
+            try:
+                return processor.apply_chat_template(
+                    typed_messages,
+                    tokenize=False,
+                    add_generation_prompt=True,
+                )
+            except (ValueError, TypeError, KeyError) as exc:
+                _LOG.debug("processor.apply_chat_template failed (%s); trying tokenizer", exc)
+
         if tokenizer is not None and hasattr(tokenizer, "apply_chat_template"):
-            messages: list[dict] = []
-            if system_block:
-                messages.append({"role": "system", "content": system_block})
-            messages.append({"role": "user", "content": f"<image>\n{prompt}"})
             try:
                 return tokenizer.apply_chat_template(
-                    messages,
+                    typed_messages,
+                    tokenize=False,
+                    add_generation_prompt=True,
+                )
+            except (ValueError, TypeError, KeyError) as exc:
+                _LOG.debug("tokenizer typed-content template failed (%s); trying string", exc)
+            string_messages: list[dict] = []
+            if system_block:
+                string_messages.append({"role": "system", "content": system_block})
+            string_messages.append({"role": "user", "content": f"<image>\n{prompt}"})
+            try:
+                return tokenizer.apply_chat_template(
+                    string_messages,
                     tokenize=False,
                     add_generation_prompt=True,
                 )

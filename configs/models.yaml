@@ -5,7 +5,7 @@ models:
     phase: ["0", "1", "2"]
     family: qwen_vl
     hf_id: Qwen/Qwen3-VL-8B-Instruct
-    hf_revision: main
+    hf_revision: 0c351dd01ed87e9c1b53cbc748cba10e6187ff3b
     processor_id: Qwen/Qwen3-VL-8B-Instruct
     torch_dtype: float16
     device_map: auto
@@ -40,7 +40,7 @@ models:
     phase: ["0", "1", "2"]
     family: llava_onevision
     hf_id: llava-hf/llava-onevision-qwen2-7b-ov-hf
-    hf_revision: main
+    hf_revision: 0d50680527681998e456c7b78950205bedd8a068
     processor_id: llava-hf/llava-onevision-qwen2-7b-ov-hf
     torch_dtype: float16
     device_map: auto
@@ -75,7 +75,7 @@ models:
     phase: ["0", "1", "2"]
     family: internvl2
     hf_id: OpenGVLab/InternVL3-8B
-    hf_revision: main
+    hf_revision: 853e3a797a661694b1b8ece0cb72dc2b23e3dac9
     processor_id: OpenGVLab/InternVL3-8B
     torch_dtype: float16
     device_map: auto

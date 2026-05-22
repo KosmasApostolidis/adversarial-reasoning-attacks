@@ -66,7 +66,10 @@ def _checkpoints(n_iter: int) -> list[int]:
         nxt = p[-1] + max(p[-1] - p[-2] - _APGD_P_DECAY, _APGD_P_FLOOR)
         p.append(min(nxt, 1.0))
     pts = sorted({max(1, math.ceil(pj * n_iter)) for pj in p[1:]})
-    return [c for c in pts if c <= n_iter]
+    # Drop the terminal p_j=1.0 checkpoint: it fires at the final step,
+    # halves eta and warm-restarts from x_best, then the loop exits.
+    # The halved eta is never used — pure overhead.
+    return [c for c in pts if c < n_iter]
 
 
 def _checkpoint_triggered(

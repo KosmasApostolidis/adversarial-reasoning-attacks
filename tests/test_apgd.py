@@ -151,7 +151,7 @@ class TestCheckpoints:
 
     def test_n_iter_one(self) -> None:
         cps = _checkpoints(1)
-        assert cps == [1]
+        assert cps == []  # terminal checkpoint at step=1 is useless for n_iter=1
 
 
 # ---------------------- attack invariants ------------------------------
