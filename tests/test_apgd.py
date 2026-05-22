@@ -311,11 +311,11 @@ class TestApgdStepZeroPureSignSgd:
 
     @staticmethod
     def _attack_with_known_eta() -> APGDAttack:
-        # ε large enough that no clipping fires for the η-magnitude step
-        # we construct below; clip range wide enough to keep z = x0 + (±η)
-        # away from [clip_min, clip_max] boundaries.
+        # ε large enough that no clipping fires for the momentum-augmented
+        # step (z + α(z-x_k) + (1-α)(x_k-x_{k-1}) can overshoot z by ~α·η);
+        # clip range wide enough to keep x_new away from boundaries.
         return APGDAttack(
-            epsilon=0.1,
+            epsilon=0.5,
             momentum=0.75,
             clip_min=-1.0,
             clip_max=1.0,
@@ -341,10 +341,11 @@ class TestApgdStepZeroPureSignSgd:
         )
 
     def test_step_one_applies_momentum_when_x_prev_equals_current(self) -> None:
-        """At step>=1, the muted-by-momentum update remains in effect when
-        ``x_prev == x_curr`` (the trajectory just started accumulating).
-        This is the algorithm's intended behavior past k=0 — the test pins
-        that we did NOT collapse momentum into pure sign-SGD at every step.
+        """Croce & Hein 2020 Algorithm 1 line 10: at k>=1,
+        x_{k+1} = z + α(z - x_k) + (1-α)(x_k - x_{k-1}).
+        With x_prev==x_curr==0:
+          z = x0 + delta - η = -0.1
+          x_new = -0.1 + 0.75·(-0.1 - 0) + 0.25·(0 - 0) = -0.175
         """
         attack = self._attack_with_known_eta()
         x0 = torch.zeros(1, 3, 4, 4)
@@ -356,11 +357,10 @@ class TestApgdStepZeroPureSignSgd:
         attack._apply_momentum_update(
             x0, delta, grad, eta, x_prev, step_sign=-1.0, step=1
         )
-        # x_new = (x_curr) + α·(z - x_curr) + (1-α)·(x_curr - x_prev)
-        #       = 0 + 0.75·(-0.1 - 0) + 0.25·(0 - 0) = -0.075
-        expected = -attack.momentum * eta * torch.ones_like(delta)
+        expected = -(1.0 + attack.momentum) * eta * torch.ones_like(delta)
         assert torch.allclose(delta, expected, atol=1e-6), (
-            f"step=1 with x_prev==current must mute step by `momentum`; "
-            f"got abs(delta).max()={delta.abs().max():.6f}, expected {attack.momentum * eta:.6f}"
+            f"step=1 with x_prev==current must apply Croce-Hein momentum; "
+            f"got abs(delta).max()={delta.abs().max():.6f}, "
+            f"expected {(1.0 + attack.momentum) * eta:.6f}"
         )
 

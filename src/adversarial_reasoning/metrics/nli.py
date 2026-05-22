@@ -121,6 +121,10 @@ def entailment_probs(pairs: list[tuple[str, str]]) -> list[float]:
                 max_length=512,
             ).to(device)
             logits = model(**inputs).logits
+            if not torch.isfinite(logits).all():
+                logits = torch.where(
+                    torch.isfinite(logits), logits, torch.zeros_like(logits)
+                )
             probs = torch.softmax(logits, dim=-1)[:, entail_idx]
             for (orig_i, _, _), p_val in zip(batch, probs.tolist(), strict=True):
                 out[orig_i] = float(p_val)

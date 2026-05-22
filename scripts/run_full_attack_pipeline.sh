@@ -41,7 +41,7 @@
 #   MAX_STEPS                 agent rollout horizon (default: 8)
 #   FOLDS                     space-separated split names (default: "train dev test")
 #   FIGURE_TASKS              tasks to plot trajectory figure for (default: all 3)
-#   MODELS_FOR_PERMODEL_FIGS  (default: "qwen2_5_vl_7b llava_v1_6_mistral_7b")
+#   MODELS_FOR_PERMODEL_FIGS  (default: "qwen3_vl_8b llava_onevision_qwen2_7b")
 #   CUDA_VISIBLE_DEVICES      GPU ids
 
 set -euo pipefail
@@ -84,8 +84,8 @@ for f in fold_1 fold_2 fold_3; do
 done
 
 read -r -a SPLITS <<< "${FOLDS:-train dev test}"
-read -r -a FIGURE_TASKS <<< "${FIGURE_TASKS:-prostate_mri_workup rad_vqa_action prostate_mri_targeted}"
-read -r -a PERMODEL_MODELS <<< "${MODELS_FOR_PERMODEL_FIGS:-qwen2_5_vl_7b llava_v1_6_mistral_7b}"
+read -r -a FIGURE_TASKS <<< "${FIGURE_TASKS:-prostate_mri_workup prostate_mri_targeted}"
+read -r -a PERMODEL_MODELS <<< "${MODELS_FOR_PERMODEL_FIGS:-qwen3_vl_8b llava_onevision_qwen2_7b}"
 
 PGD_STEPS="${PGD_STEPS:-20}"
 MAX_STEPS="${MAX_STEPS:-8}"
@@ -213,7 +213,7 @@ fi
 # --- stats table -------------------------------------------------------
 if [[ "${SKIP_TABLE:-0}" != "1" ]]; then
     run_step "build_stats_table" \
-        python scripts/build_stats_table.py \
+        python scripts/diagnostics/build_stats_table.py \
             --runs-dir "$RUN_ROOT" \
             --out "$TABLE_OUT"
 fi
@@ -224,7 +224,7 @@ fi
 for task in "${FIGURE_TASKS[@]}"; do
     fig_out="$FIG_ROOT/paper/fig_trajectory_length_before_after__${task}.png"
     run_step "traj_len_${task}" \
-        python scripts/plot_trajectory_length_before_after.py \
+        python scripts/diagnostics/plot_trajectory_length.py \
             --runs-root "$RUN_ROOT" \
             --task "$task" \
             --out "$fig_out"
@@ -240,7 +240,7 @@ for mode in "${MODES[@]}"; do
         out_dir="$FIG_ROOT/per_mode/${mode}__${task}"
         mkdir -p "$out_dir"
         run_step "make_figures_${mode}_${task}" \
-            python scripts/make_figures.py \
+            python scripts/make/figures.py \
                 --records "$rec" \
                 --task "$task" \
                 --out "$out_dir"
@@ -249,11 +249,11 @@ done
 
 # --- composite paper / hero / landscape / reasoning / comprehensive ---
 # These read from runs/main/<mode>/records.jsonl directly (no CLI args).
-run_step "make_paper_figures"        python scripts/make_paper_figures.py
-run_step "make_hero_figures"         python scripts/make_hero_figures.py
-run_step "make_attack_landscape"     python scripts/make_attack_landscape.py
-run_step "make_reasoning_flow"       python scripts/make_reasoning_flow_figures.py
-run_step "make_comprehensive"        python scripts/make_comprehensive_figures.py
+run_step "make_paper_figures"        python scripts/make/paper_figures.py
+run_step "make_hero_figures"         python scripts/make/hero_figures.py
+run_step "make_attack_landscape"     python scripts/make/attack_landscape.py
+run_step "make_reasoning_flow"       python scripts/make/reasoning_flow_figures.py
+run_step "make_comprehensive"        python scripts/make/comprehensive_figures.py
 
 # --- per-model jsonl splits (needed by make_compare_figures.py) -------
 # make_compare_figures.py does NOT filter by model_key; it reads the full file.
@@ -277,11 +277,11 @@ else
 fi
 
 # --- cross-model comparison (qwen vs llava, on PGD records) -----------
-QWEN_REC="$SPLIT_ROOT/pgd__qwen2_5_vl_7b.jsonl"
-LLAVA_REC="$SPLIT_ROOT/pgd__llava_v1_6_mistral_7b.jsonl"
+QWEN_REC="$SPLIT_ROOT/pgd__qwen3_vl_8b.jsonl"
+LLAVA_REC="$SPLIT_ROOT/pgd__llava_onevision_qwen2_7b.jsonl"
 if [[ -s "$QWEN_REC" && -s "$LLAVA_REC" ]]; then
     run_step "make_compare_figures" \
-        python scripts/make_compare_figures.py \
+        python scripts/make/compare_figures.py \
             --qwen "$QWEN_REC" \
             --llava "$LLAVA_REC" \
             --out "$FIG_ROOT/cross_model"
@@ -291,7 +291,7 @@ fi
 
 # compare_models.py — runs/-rooted cross-model figure
 run_step "compare_models" \
-    python scripts/compare_models.py \
+    python scripts/compare/models.py \
         --runs runs \
         --out "$FIG_ROOT/cross_model"
 
@@ -305,7 +305,7 @@ for mode in "${MODES[@]}"; do
 done
 if [[ ${#COMPARE_ENTRIES[@]} -gt 0 ]]; then
     run_step "compare_attacks_default" \
-        python scripts/compare_attacks.py \
+        python scripts/compare/attacks.py \
             --mode default \
             --runs "${COMPARE_ENTRIES[@]}" \
             --out "$FIG_ROOT/attack_comparison"
@@ -313,7 +313,7 @@ fi
 
 if [[ -s "$RUN_ROOT/noise/records.jsonl" && -s "$RUN_ROOT/pgd/records.jsonl" ]]; then
     run_step "compare_attacks_pgd_noise" \
-        python scripts/compare_attacks.py \
+        python scripts/compare/attacks.py \
             --mode pgd_noise \
             --noise "$RUN_ROOT/noise/records.jsonl" \
             --pgd "$RUN_ROOT/pgd/records.jsonl" \

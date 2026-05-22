@@ -24,6 +24,7 @@ rule is too distinct to share with PGD's plain sign-SGD loop.
 
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import dataclass, field
 from typing import Any
@@ -34,6 +35,8 @@ from ._epsilon import _LINF_EPSILON_8
 from ._loop import _better_restart
 from .base import AttackBase, AttackResult
 from .loss import TokenTargetLoss
+
+_LOGGER = logging.getLogger(__name__)
 
 # Croce & Hein 2020, §3.2 — checkpoint schedule:
 #   p_0 = 0, p_1 = _APGD_P1_INIT,
@@ -182,7 +185,13 @@ class APGDAttack(AttackBase):
 
     def _seed_rngs(self) -> None:
         if self.seed is not None:
+            import random
+
+            import numpy as np
+
             torch.manual_seed(self.seed)
+            random.seed(self.seed)
+            np.random.seed(self.seed)
             if torch.cuda.is_available():
                 torch.cuda.manual_seed_all(self.seed)
 
@@ -303,6 +312,12 @@ class APGDAttack(AttackBase):
         state.loss_prev = loss_val
 
         grad = torch.autograd.grad(loss, state.delta, retain_graph=False)[0]
+        if not torch.isfinite(grad).all():
+            _LOGGER.warning(
+                "APGD step %d: non-finite gradient detected, skipping update",
+                step,
+            )
+            return
         state.x_prev = self._apply_momentum_update(
             x0,
             state.delta,
@@ -338,8 +353,10 @@ class APGDAttack(AttackBase):
                 # first step instead of the prescribed η.
                 x_new = z
             else:
+                # Croce & Hein 2020 Algorithm 1 line 10:
+                #   x_{k+1} = z + α(z - x_k) + (1-α)(x_k - x_{k-1})
                 x_new = (
-                    (x0 + delta)
+                    z
                     + self.momentum * (z - (x0 + delta))
                     + (1.0 - self.momentum) * ((x0 + delta) - x_prev)
                 )

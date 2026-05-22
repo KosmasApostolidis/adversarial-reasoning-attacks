@@ -127,6 +127,11 @@ def benjamini_hochberg(
     m = p.size
     if m == 0:
         return np.array([], dtype=bool)
+    if np.any(~np.isfinite(p)):
+        raise ValueError(
+            f"p-values contain non-finite values: "
+            f"NaN={np.isnan(p).sum()}, Inf={np.isinf(p).sum()}"
+        )
 
     order = np.argsort(p)
     p_sorted = p[order]

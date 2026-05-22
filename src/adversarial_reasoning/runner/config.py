@@ -116,7 +116,7 @@ def resolve_epsilons(cfg: RunnerConfig, attack_name: str, attacks_yaml: dict) ->
     overrides = cfg.attack_overrides.get(attack_name, {})
     if "epsilons" in overrides:
         return [_parse_epsilon(e) for e in overrides["epsilons"]]
-    attack_cfg = attacks_yaml["attacks"].get(attack_name, {})
+    attack_cfg = attacks_yaml.get("attacks", {}).get(attack_name, {})
     eps = attack_cfg.get("epsilons")
     resolved = list(cfg.epsilons_linf) if eps in (None, []) else list(eps)
     if not resolved:

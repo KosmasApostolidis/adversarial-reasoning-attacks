@@ -80,7 +80,7 @@ def flip_rate_at_step(
     if len(benign_batch) != len(attack_batch):
         raise ValueError("benign_batch and attack_batch must have the same length.")
     if not benign_batch:
-        return 0.0
+        return float("nan")
     flipped = 0
     for b, a in zip(benign_batch, attack_batch, strict=True):
         b_k = b[step_k] if len(b) > step_k else None
@@ -104,7 +104,7 @@ def targeted_hit_rate(
     if step_k is not None and step_k < 0:
         raise ValueError("step_k must be >= 0")
     if not attack_batch:
-        return 0.0
+        return float("nan")
     hits = 0
     for seq in attack_batch:
         if step_k is None:

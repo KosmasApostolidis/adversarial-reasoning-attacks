@@ -194,17 +194,17 @@ class TestPerModelSplit:
         _write_jsonl(
             agg,
             [
-                {"model_key": "qwen2_5_vl_7b", "id": 1},
-                {"model_key": "llava_v1_6_mistral_7b", "id": 2},
-                {"model_key": "qwen2_5_vl_7b", "id": 3},
+                {"model_key": "qwen3_vl_8b", "id": 1},
+                {"model_key": "llava_onevision_qwen2_7b", "id": 2},
+                {"model_key": "qwen3_vl_8b", "id": 3},
             ],
         )
         # Run only the figure/split phase.
         env = {"SKIP_SWEEP": "1", "SKIP_FIGURES": "0", "SKIP_TABLE": "1"}
         r = _run(sandbox, "noise", env=env, timeout=60)
         # Figure stage will warn on missing scripts but split runs first.
-        qwen_split = sandbox / "runs/main/_per_model/noise__qwen2_5_vl_7b.jsonl"
-        llava_split = sandbox / "runs/main/_per_model/noise__llava_v1_6_mistral_7b.jsonl"
+        qwen_split = sandbox / "runs/main/_per_model/noise__qwen3_vl_8b.jsonl"
+        llava_split = sandbox / "runs/main/_per_model/noise__llava_onevision_qwen2_7b.jsonl"
         assert qwen_split.exists(), r.stderr
         qwen_ids = sorted(json.loads(L)["id"] for L in qwen_split.read_text().splitlines())
         assert qwen_ids == [1, 3]

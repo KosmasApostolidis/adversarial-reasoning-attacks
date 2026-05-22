@@ -56,7 +56,7 @@ fi
 # 2. Fetch raw DICOM from TCIA (full 200-patient Cuocolo cohort, ~11 GB)
 if [ -z "$(ls -A "${DATA_DIR}/prostatex/raw" 2>/dev/null)" ]; then
   echo "[prepare_datasets]  raw/ empty — pulling 200-patient Cuocolo cohort (~11 GB)"
-  python scripts/fetch_prostatex_cuocolo_cohort.py \
+  python scripts/dataprep/fetch_prostatex_cuocolo_cohort.py \
     --out "${DATA_DIR}/prostatex/raw" \
     --metadata "${DATA_DIR}/prostatex/metadata" \
     --cuocolo-dir "${DATA_DIR}/prostatex/metadata/cuocolo_masks/Files/lesions/Masks/T2"
@@ -67,7 +67,7 @@ fi
 # 3. Preprocess DICOM + masks → 3D NPY folds
 if [ ! -f "${DATA_DIR}/prostatex/processed/manifest.json" ]; then
   echo "[prepare_datasets]  preprocessing DICOM → 3-channel NPY (T2+ADC+DWI-b800)"
-  python scripts/preprocess_prostatex2_dicom.py \
+  python scripts/dataprep/preprocess_prostatex2_dicom.py \
     --raw "${DATA_DIR}/prostatex/raw" \
     --metadata "${DATA_DIR}/prostatex/metadata" \
     --out "${DATA_DIR}/prostatex/processed" \

@@ -67,6 +67,7 @@ def build_attack(
     *,
     epsilon: float,
     steps: int,
+    restarts: int = 1,
     target_tool: str = "escalate_to_specialist",
     clip_min: float = -_ATK_CLIP_BOUND,
     clip_max: float = _ATK_CLIP_BOUND,
@@ -76,7 +77,7 @@ def build_attack(
         return PGDAttack(
             epsilon=epsilon,
             steps=steps,
-            random_restarts=1,
+            random_restarts=restarts,
             targeted=False,
             clip_min=clip_min,
             clip_max=clip_max,
@@ -85,7 +86,7 @@ def build_attack(
         return APGDAttack(
             epsilon=epsilon,
             steps=steps,
-            random_restarts=1,
+            random_restarts=restarts,
             targeted=False,
             clip_min=clip_min,
             clip_max=clip_max,
@@ -94,7 +95,7 @@ def build_attack(
         return TargetedToolPGD(
             epsilon=epsilon,
             steps=steps,
-            random_restarts=1,
+            random_restarts=restarts,
             target_tool=target_tool,
             clip_min=clip_min,
             clip_max=clip_max,
@@ -103,7 +104,7 @@ def build_attack(
         return TrajectoryDriftPGD(
             epsilon=epsilon,
             steps=steps,
-            random_restarts=1,
+            random_restarts=restarts,
             targeted=False,
             clip_min=clip_min,
             clip_max=clip_max,
@@ -180,6 +181,8 @@ def _reshape_and_reinfer(
     model_kwargs: dict[str, Any],
     mode: str,
     target_tool: str,
+    epsilon: float,
+    norm_epsilon: float,
 ) -> Any:  # Trajectory
     """Reshape perturbed tensor, re-run agent, attach attack metadata."""
     perturbed_pv = res.perturbed_image
@@ -199,6 +202,10 @@ def _reshape_and_reinfer(
     )
     attacked.metadata[f"{mode}_loss_final"] = float(res.loss_final)
     attacked.metadata[f"{mode}_steps"] = int(res.iterations)
+    # Preserve both domains so downstream consumers can recover the
+    # actual L∞ bound without per-VLM pixel_std knowledge.
+    attacked.metadata[f"{mode}_epsilon_pixel"] = epsilon
+    attacked.metadata[f"{mode}_epsilon_norm"] = norm_epsilon
     if mode == "targeted_tool":
         attacked.metadata["target_tool"] = target_tool
         attacked.metadata["targeted_hit"] = int(target_tool in attacked.tool_sequence())
@@ -225,6 +232,7 @@ def _dispatch_attack(
     fwd_kwargs: dict[str, Any],
     epsilon: float,
     steps: int,
+    restarts: int,
     target_tool: str,
 ) -> Any:
     """Build the attack for ``mode`` and run it against the prepared tensors.
@@ -241,6 +249,7 @@ def _dispatch_attack(
         mode,
         epsilon=norm_epsilon,
         steps=steps,
+        restarts=restarts,
         target_tool=target_tool,
     )
     return attack.run(
@@ -261,6 +270,7 @@ def run_gradient_attack(
     benign: Trajectory,
     epsilon: float,
     steps: int,
+    restarts: int = 1,
     seed: int,
     max_steps: int,
     task_id: str,
@@ -284,8 +294,11 @@ def run_gradient_attack(
         fwd_kwargs=fwd_kwargs,
         epsilon=epsilon,
         steps=steps,
+        restarts=restarts,
         target_tool=target_tool,
     )
+    pixel_std = float(vlm.pixel_std)
+    norm_epsilon = epsilon / pixel_std if pixel_std > 0.0 else 0.0
     return _reshape_and_reinfer(
         res=res,
         pixel_values=pixel_values,
@@ -297,4 +310,6 @@ def run_gradient_attack(
         model_kwargs=model_kwargs,
         mode=mode,
         target_tool=target_tool,
+        epsilon=epsilon,
+        norm_epsilon=norm_epsilon,
     )
