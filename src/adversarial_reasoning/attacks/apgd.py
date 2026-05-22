@@ -314,9 +314,16 @@ class APGDAttack(AttackBase):
         grad = torch.autograd.grad(loss, state.delta, retain_graph=False)[0]
         if not torch.isfinite(grad).all():
             _LOGGER.warning(
-                "APGD step %d: non-finite gradient detected, skipping update",
+                "APGD step %d: non-finite gradient detected, warm-restarting "
+                "from x_best and halving eta to recover",
                 step,
             )
+            with torch.no_grad():
+                state.eta = max(state.eta / _APGD_ETA_INIT_MULTIPLIER, _APGD_ETA_FLOOR)
+                delta_data = (state.x_best - x0).detach()
+                state.delta.copy_(delta_data)
+                state.delta.grad = None
+                state.x_prev.copy_(state.x_best)
             return
         state.x_prev = self._apply_momentum_update(
             x0,
