@@ -7,12 +7,11 @@ experiment:
   output_dir: runs/main/trajectory_drift
 
   models:
-    - qwen2_5_vl_7b
-    - llava_v1_6_mistral_7b
+    - qwen3_vl_8b
+    - llava_onevision_qwen2_7b
 
   tasks:
     - prostate_mri_workup
-    - rad_vqa_action
     - prostate_mri_targeted
 
   attacks:

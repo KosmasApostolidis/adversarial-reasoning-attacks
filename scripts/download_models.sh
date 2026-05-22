@@ -17,8 +17,8 @@ mkdir -p "${HF_HOME}"
 
 # ---------- HF fp16 surrogates (Phase 0/1) ----------
 HF_MODELS=(
-  "Qwen/Qwen2.5-VL-7B-Instruct"
-  "llava-hf/llava-v1.6-mistral-7b-hf"
+  "Qwen/Qwen3-VL-8B-Instruct"
+  "llava-hf/llava-onevision-qwen2-7b-ov-hf"
 )
 
 for repo in "${HF_MODELS[@]}"; do

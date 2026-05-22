@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import contextlib
+import errno
 import json
 import os
 import re
@@ -12,6 +12,7 @@ import time
 import traceback
 from itertools import product
 from pathlib import Path
+import math
 from typing import IO, Any
 
 try:
@@ -78,6 +79,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default=None, help="Override output_dir")
     p.add_argument("--max-steps", type=int, default=8)
     p.add_argument("--pgd-steps", type=int, default=20, help="Gradient-attack inner steps")
+    p.add_argument(
+        "--restarts",
+        type=int,
+        default=1,
+        help="Random restarts per gradient attack (best-of-N). Increases attack strength.",
+    )
     p.add_argument("--target-tool", default="escalate_to_specialist", help="targeted_tool target")
     p.add_argument(
         "--overwrite",
@@ -150,6 +157,7 @@ def _invoke_attack(
             benign=benign,
             epsilon=epsilon,
             steps=args.pgd_steps,
+            restarts=args.restarts,
             seed=seed,
             max_steps=args.max_steps,
             task_id=task_id,
@@ -249,15 +257,31 @@ def _process_sample(
                 model_key=model_key,
                 task_id=task_id,
             )
-            f_out.write(json.dumps(rec, default=str) + "\n")
-            # Flush + fsync per record so an OS-kill (OOM, power loss) cannot
-            # truncate the trailing samples of a long sweep. Page-cache loss
-            # otherwise loses minutes of GPU compute silently. ``suppress``
-            # ignores fsync failures on filesystems that refuse it (procfs,
-            # tmpfs subdirs) — flush already got the line into kernel buffers.
+            # Convert NaN → None for JSON compatibility (NaN is not
+            # portable across JSON parsers; downstream scripts expect float
+            # or null, not the string "NaN" that default=str produces).
+            def _json_default(obj: Any) -> Any:
+                if isinstance(obj, float) and (math.isnan(obj) or math.isinf(obj)):
+                    return None
+                return str(obj)
+
+            f_out.write(json.dumps(rec, default=_json_default) + "\n")
             f_out.flush()
-            with contextlib.suppress(OSError):
+            try:
                 os.fsync(f_out.fileno())
+            except OSError as exc:
+                # Only suppress errors where fsync is genuinely unsupported
+                # (e.g., tmpfs returns EINVAL, pipes return EINVAL/ENOTSUP).
+                # Let ENOSPC / EIO through — those mean data may be lost.
+                if exc.errno in {
+                    errno.EINVAL,    # fsync not supported on this fd type
+                    errno.ENOTSUP,   # operation not supported by filesystem
+                    errno.ENODEV,    # device does not support fsync
+                    errno.EROFS,     # read-only filesystem
+                }:
+                    pass
+                else:
+                    raise
             n_written += 1
     return n_written
 

@@ -43,6 +43,10 @@ class TaskSample:
 def load_task_config(task_id: str, config_path: str | Path = "configs/tasks.yaml") -> dict:
     with Path(config_path).open("r", encoding="utf-8") as f:
         cfg = yaml.safe_load(f)
+    if cfg is None or "tasks" not in cfg:
+        raise ValueError(
+            f"Config file {config_path} is empty or missing 'tasks' key"
+        )
     if task_id not in cfg["tasks"]:
         raise KeyError(f"Task {task_id!r} not in {config_path}")
     return dict(cfg["tasks"][task_id])
@@ -69,7 +73,9 @@ def _iter_split_files(data_dir: Path) -> list[Path]:
 # Base path for ProstateX cv_folds (3D volumes), produced by
 # `scripts/preprocess_prostatex2_dicom.py`. Override via
 # AR_PROSTATEX_BHI_ROOT env var.
-_BHI_IN_REPO = Path("data/prostatex/processed/cv_folds")
+# Anchor to repo root via __file__ so callers from another cwd (e.g. the
+# training repo's T0/T1/T2 gates) still resolve the data dir.
+_BHI_IN_REPO = Path(__file__).resolve().parents[3] / "data/prostatex/processed/cv_folds"
 
 
 def _bhi_root() -> Path:
@@ -82,6 +88,11 @@ def _bhi_root() -> Path:
 def _normalize_slice_to_uint8(slice2d: np.ndarray) -> np.ndarray:
     """Z-scored float32 → [0, 255] uint8 via per-slice min-max stretch."""
     s = slice2d.astype(np.float32)
+    if not np.isfinite(s).all():
+        raise ValueError(
+            f"slice contains non-finite values: "
+            f"NaN={np.isnan(s).sum()}, Inf={np.isinf(s).sum()}"
+        )
     lo, hi = float(s.min()), float(s.max())
     if hi - lo < 1e-6:
         return np.zeros_like(s, dtype=np.uint8)
