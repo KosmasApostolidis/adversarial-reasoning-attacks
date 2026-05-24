@@ -248,10 +248,10 @@ def linf_pgd_loop(
             "Use the ε=0 short-circuit if you want a no-op attack."
         )
 
-    _seed_torch_all(cfg.seed)
-
     best: AttackResult | None = None
     for restart in range(cfg.n_restarts):
+        if cfg.seed is not None:
+            _seed_torch_all(cfg.seed + restart)
         candidate = _run_one_restart(
             restart=restart,
             loss_fn=loss_fn,

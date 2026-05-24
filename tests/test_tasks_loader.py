@@ -182,7 +182,9 @@ def test_load_task_bhi_missing_x_falls_back_to_synthetic(
 
 def test_bhi_root_default_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("AR_PROSTATEX_BHI_ROOT", raising=False)
-    assert _bhi_root() == Path("data/prostatex/processed/cv_folds")
+    # _BHI_IN_REPO uses Path.resolve(), so the default is always absolute.
+    assert _bhi_root().is_absolute()
+    assert _bhi_root().name == "cv_folds"
 
 
 def test_bhi_root_respects_env(monkeypatch: pytest.MonkeyPatch) -> None:

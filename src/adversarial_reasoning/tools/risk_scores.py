@@ -83,12 +83,16 @@ def _damico_like(psa: float, gleason: int, t_stage: int) -> float:
 def _compute(name: str, features: dict[str, float | int]) -> float:
     name = name.lower()
     if name in {"pi_rads", "pirads", "pi-rads"}:
+        if "psa" not in features:
+            raise ValueError("features dict must contain 'psa'")
         return _pi_rads_like(
             psa=float(features["psa"]),
-            volume_cc=float(features["volume_cc"]),
+            volume_cc=float(features.get("volume_cc", 50.0)),
             lesion_grade=int(features.get("lesion_grade", 3)),
         )
     if name == "damico":
+        if "psa" not in features:
+            raise ValueError("features dict must contain 'psa'")
         return _damico_like(
             psa=float(features["psa"]),
             gleason=int(features.get("gleason", _DEFAULT_GLEASON)),

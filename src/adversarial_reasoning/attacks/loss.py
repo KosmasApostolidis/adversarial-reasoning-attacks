@@ -97,13 +97,31 @@ class TokenTargetLoss:
         target: torch.Tensor,
         gen_kwargs: Mapping[str, Any],
     ) -> torch.Tensor:
+        # Pop __target_mask before forwarding to VLM (VLM doesn't expect it).
+        gen_kwargs = dict(gen_kwargs)
+        target_mask = gen_kwargs.pop("__target_mask", None)
+
         input_ids = torch.cat([prompt_tokens, target], dim=-1)
         logits = vlm.forward_with_logits(perturbed_pixels, input_ids, **gen_kwargs)
         sliced = _logits_for_target(logits, prompt_tokens.shape[-1], target.shape[-1])
-        ce = F.cross_entropy(
-            sliced.reshape(-1, sliced.shape[-1]),
-            target.reshape(-1),
-        )
+
+        if target_mask is not None:
+            # Per-token CE weighted by task-mask — only task-relevant positions
+            # contribute to the adversarial gradient (fixes HIGH-1: without this,
+            # padding/observation tokens dilute the attack signal).
+            ce_per_token = F.cross_entropy(
+                sliced.reshape(-1, sliced.shape[-1]),
+                target.reshape(-1),
+                reduction="none",
+            )
+            mask_flat = target_mask.reshape(-1).to(dtype=ce_per_token.dtype)
+            denom = mask_flat.sum().clamp(min=1)
+            ce = (ce_per_token * mask_flat).sum() / denom
+        else:
+            ce = F.cross_entropy(
+                sliced.reshape(-1, sliced.shape[-1]),
+                target.reshape(-1),
+            )
         return ce if self.targeted else -ce
 
 

@@ -8,6 +8,7 @@ to bend this sequence, and metrics compare attacked vs benign versions.
 from __future__ import annotations
 
 import json
+import traceback
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -221,5 +222,5 @@ class MedicalAgent(AgentBase):
                 name=name,
                 args=args,
                 result=None,
-                error=f"{type(exc).__name__}: {exc}",
+                error=f"{type(exc).__name__}: {exc}\n{traceback.format_exc()}",
             )

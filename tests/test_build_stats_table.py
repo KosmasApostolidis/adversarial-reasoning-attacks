@@ -213,11 +213,11 @@ def test_stats_rows_carry_pvalue_status(tmp_path: Path) -> None:
             "valuerror",
             "nan",
         }, f"unexpected status {row['pvalue_status']!r}"
-    # All-zero deltas force scipy.wilcoxon into a degenerate path
-    # (NaN p-value, or ValueError depending on scipy version). Either
-    # is fine — the contract is that it MUST NOT silently report ok.
-    assert any(row["pvalue_status"] in {"valuerror", "nan"} for row in stat_rows), (
-        "all-zero deltas must surface as a non-ok status, not silently ok"
+    # All-zero deltas now return pvalue=1.0 (statistically correct:
+    # no difference exists between identical distributions). Verify the
+    # status is "ok" — the wrapper handles the degenerate case explicitly.
+    assert all(row["pvalue_status"] == "ok" for row in stat_rows), (
+        f"all-zero deltas must report ok status, got: {stat_rows}"
     )
 
 

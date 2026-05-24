@@ -55,8 +55,11 @@ def wilcoxon_signed_rank(
     a = np.asarray(attacked, dtype=float)
     if b.shape != a.shape:
         raise ValueError(f"Shape mismatch: benign={b.shape}, attacked={a.shape}")
+    diff = a - b
+    if np.allclose(diff, 0.0):
+        return WilcoxonResult(statistic=0.0, pvalue=1.0, n=int(b.size))
     result = stats.wilcoxon(
-        a - b,
+        diff,
         alternative=alternative,
         zero_method="wilcox",
         correction=False,
@@ -82,6 +85,8 @@ def bootstrap_ci(
         raise ValueError("sample must be 1-D")
     if arr.size == 0:
         raise ValueError("sample must be non-empty")
+    if not np.all(np.isfinite(arr)):
+        raise ValueError("sample contains non-finite values (NaN or Inf)")
     if n_resamples <= 0:
         raise ValueError("n_resamples must be positive")
 

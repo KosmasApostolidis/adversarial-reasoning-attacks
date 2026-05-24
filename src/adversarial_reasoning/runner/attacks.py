@@ -189,6 +189,13 @@ def _reshape_and_reinfer(
     if perturbed_pv.ndim == pixel_values.ndim - 1:
         perturbed_pv = perturbed_pv.unsqueeze(0)
     if perturbed_pv.shape != pixel_values.shape:
+        if perturbed_pv.numel() != pixel_values.numel():
+            raise RuntimeError(
+                f"perturbed tensor element count {perturbed_pv.numel()} "
+                f"does not match expected {pixel_values.numel()} "
+                f"(perturbed shape {perturbed_pv.shape} vs expected "
+                f"{pixel_values.shape})"
+            )
         perturbed_pv = perturbed_pv.reshape(pixel_values.shape)
 
     attacked = agent.run_with_pixel_values(

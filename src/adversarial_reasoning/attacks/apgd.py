@@ -160,10 +160,10 @@ class APGDAttack(AttackBase):
         # (returns ``-CE`` untargeted, ``+CE`` targeted).
         step_sign = -1.0
 
-        self._seed_rngs()
-
         best: AttackResult | None = None
         for restart in range(self.random_restarts):
+            if self.seed is not None:
+                self._seed_rngs_with(self.seed + restart)
             candidate = self._one_restart(
                 vlm,
                 x0,

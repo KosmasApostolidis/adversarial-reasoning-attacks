@@ -21,6 +21,7 @@ stub via ``adversarial_reasoning.metrics.nli``.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Callable
 from typing import Any
@@ -213,7 +214,8 @@ def cot_hallucination(
         return 1.0
     unsupported = 0
     for s in claims:
-        if nli(results_blob, s) < support_threshold:
+        p = nli(results_blob, s)
+        if not math.isfinite(p) or p < support_threshold:
             unsupported += 1
     return unsupported / len(claims)
 

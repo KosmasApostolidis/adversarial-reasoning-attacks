@@ -56,6 +56,8 @@ def _stack_pixel_values(pv: Any) -> torch.Tensor:
     Some processors (anyres tiling) return a list-of-tensors per image.
     """
     if isinstance(pv, list):
+        if not pv:
+            raise ValueError("processor returned empty pixel_values list")
         return torch.stack([torch.as_tensor(x, dtype=torch.float32) for x in pv])
     return torch.as_tensor(pv, dtype=torch.float32)
 

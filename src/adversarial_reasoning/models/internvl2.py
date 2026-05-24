@@ -178,7 +178,8 @@ class InternVL2(VLMBase):
     def _model_dtype(self) -> torch.dtype:
         # Read live: callers may ``model.to(bfloat16)`` after init (T0/T1/T2 gates,
         # train.py), and a stale cache would feed fp16 pixels into bf16 conv2d.
-        return next(self.model.parameters()).dtype
+        # Use a single well-known parameter to avoid iterating all 8B params.
+        return self.model.language_model.model.embed_tokens.weight.dtype
 
     def preprocess_image(self, image: Image.Image) -> torch.Tensor:
         tiles = _dynamic_preprocess(

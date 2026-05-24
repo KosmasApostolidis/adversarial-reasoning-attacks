@@ -343,7 +343,7 @@ class TestApgdStepZeroPureSignSgd:
     def test_step_one_applies_momentum_when_x_prev_equals_current(self) -> None:
         """Croce & Hein 2020 Algorithm 1 line 10: at k>=1,
         x_{k+1} = z + α(z - x_k) + (1-α)(x_k - x_{k-1}).
-        With x_prev==x_curr==0:
+        With x_prev==x_curr==0, ε=0.5 (no clipping):
           z = x0 + delta - η = -0.1
           x_new = -0.1 + 0.75·(-0.1 - 0) + 0.25·(0 - 0) = -0.175
         """
@@ -357,9 +357,12 @@ class TestApgdStepZeroPureSignSgd:
         attack._apply_momentum_update(
             x0, delta, grad, eta, x_prev, step_sign=-1.0, step=1
         )
+        # x_new = z + α·(z - x_k) + (1-α)·(x_k - x_{k-1})
+        #       = -0.1 + 0.75·(-0.1 - 0) = -0.175 (ε=0.5, no clamp)
         expected = -(1.0 + attack.momentum) * eta * torch.ones_like(delta)
         assert torch.allclose(delta, expected, atol=1e-6), (
-            f"step=1 with x_prev==current must apply Croce-Hein momentum; "
+            f"step=1 with x_prev==current: Croce-Hein formula "
+            f"x_new = z + α·(z - x_k); "
             f"got abs(delta).max()={delta.abs().max():.6f}, "
             f"expected {(1.0 + attack.momentum) * eta:.6f}"
         )

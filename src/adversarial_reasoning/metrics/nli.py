@@ -32,6 +32,8 @@ from typing import Any
 NLI_MODEL_ID = "cross-encoder/nli-deberta-v3-large"
 NLI_MODEL_REVISION = os.environ.get("NLI_MODEL_REVISION", "main")
 _NLI_BATCH_SIZE = int(os.environ.get("NLI_BATCH_SIZE", "16"))
+if _NLI_BATCH_SIZE <= 0:
+    raise ValueError(f"NLI_BATCH_SIZE must be >= 1, got {_NLI_BATCH_SIZE}")
 
 # Populated on first call. Tuple so a partial init is impossible.
 _NLI_CACHE: dict[str, Any] = {}
