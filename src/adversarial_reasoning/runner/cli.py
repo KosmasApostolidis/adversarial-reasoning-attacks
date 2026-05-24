@@ -257,15 +257,21 @@ def _process_sample(
                 model_key=model_key,
                 task_id=task_id,
             )
-            # Convert NaN → None for JSON compatibility (NaN is not
-            # portable across JSON parsers; downstream scripts expect float
-            # or null, not the string "NaN" that default=str produces).
-            def _json_default(obj: Any) -> Any:
-                if isinstance(obj, float) and (math.isnan(obj) or math.isinf(obj)):
-                    return None
-                return str(obj)
+            # Recursively sanitize NaN/Inf → None before JSON serialization.
+            # json.dumps handles float natively and never calls `default` for
+            # NaN/Inf, producing non-portable tokens like `NaN` and `Infinity`.
+            def _sanitize_json(obj: Any) -> Any:
+                if isinstance(obj, float):
+                    if math.isnan(obj) or math.isinf(obj):
+                        return None
+                    return obj
+                if isinstance(obj, dict):
+                    return {k: _sanitize_json(v) for k, v in obj.items()}
+                if isinstance(obj, (list, tuple)):
+                    return [_sanitize_json(v) for v in obj]
+                return obj
 
-            f_out.write(json.dumps(rec, default=_json_default) + "\n")
+            f_out.write(json.dumps(_sanitize_json(rec)) + "\n")
             f_out.flush()
             try:
                 os.fsync(f_out.fileno())

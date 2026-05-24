@@ -188,15 +188,18 @@ class APGDAttack(AttackBase):
 
     def _seed_rngs(self) -> None:
         if self.seed is not None:
-            import random
+            self._seed_rngs_with(self.seed)
 
-            import numpy as np
+    def _seed_rngs_with(self, seed: int) -> None:
+        import random
 
-            torch.manual_seed(self.seed)
-            random.seed(self.seed)
-            np.random.seed(self.seed)
-            if torch.cuda.is_available():
-                torch.cuda.manual_seed_all(self.seed)
+        import numpy as np
+
+        torch.manual_seed(seed)
+        random.seed(seed)
+        np.random.seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
 
     def _zero_epsilon_result(self, x0: torch.Tensor) -> AttackResult:
         """ε=0 ⇒ no admissible perturbation; skip the inner loop. Same
@@ -301,12 +304,9 @@ class APGDAttack(AttackBase):
         # device-to-host tensor allocation; the prior ``float(.detach().cpu())``
         # was a ~25 µs/step sync that compounded into seconds across a sweep.
         loss_val = loss.item()
-        state.loss_traj.append(loss_val)
 
         if loss_val < state.loss_best:
             state.loss_best = loss_val
-            # In-place copy into pre-allocated x_best (allocated in
-            # _init_restart_state) — no per-step tensor allocation.
             state.x_best.copy_((x0 + state.delta).detach())
         # ρ_w (Croce-Hein 2020): success counts strict step-over-step
         # improvement within the current checkpoint window.
@@ -327,7 +327,14 @@ class APGDAttack(AttackBase):
                 state.delta.copy_(delta_data)
                 state.delta.grad = None
                 state.x_prev.copy_(state.x_best)
+            # Trap the loss trajectory entry after the gradient check so
+            # readers don't see a valid-looking loss for a skipped step.
+            state.loss_traj.append(loss_val)
+            # Checkpoint evaluation must still run even on NaN-restart;
+            # skipping it loses halving opportunities (see issue #X).
+            self._maybe_halve_step_size(state, x0, step, checkpoints)
             return
+        state.loss_traj.append(loss_val)
         state.x_prev = self._apply_momentum_update(
             x0,
             state.delta,

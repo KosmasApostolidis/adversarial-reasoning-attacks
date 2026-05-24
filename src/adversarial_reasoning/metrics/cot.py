@@ -84,8 +84,10 @@ def clean_cot(text: str) -> str:
         try:
             parsed = json.loads(blob)
         except json.JSONDecodeError:
-            out.append(text[cursor : start + 1])
-            cursor = start + 1
+            # Non-JSON brace block — keep the full text between braces
+            # instead of discarding it (e.g., "{some descriptive text}").
+            out.append(text[cursor : end + 1])
+            cursor = end + 1
             continue
         is_tool_blob = isinstance(parsed, dict) and any(
             k in parsed for k in ("tool", "name", "arguments", "args")

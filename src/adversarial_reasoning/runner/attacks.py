@@ -265,7 +265,7 @@ def _dispatch_attack(
         prompt_tokens=prompt_input_ids,
         target=target_ids,
         forward_kwargs=fwd_kwargs,
-    )
+    ), norm_epsilon
 
 
 def run_gradient_attack(
@@ -292,7 +292,7 @@ def run_gradient_attack(
         benign=benign,
         target_tool=target_tool,
     )
-    res = _dispatch_attack(
+    res, _norm_epsilon = _dispatch_attack(
         mode=mode,
         vlm=vlm,
         pixel_values=pixel_values,
@@ -304,8 +304,10 @@ def run_gradient_attack(
         restarts=restarts,
         target_tool=target_tool,
     )
-    pixel_std = float(vlm.pixel_std)
-    norm_epsilon = epsilon / pixel_std if pixel_std > 0.0 else 0.0
+    # _dispatch_attack already validated pixel_std > 0 and returned the
+    # pre-computed norm_epsilon. Re-reading pixel_std here risks a silent
+    # zero-division fallback (epsilon / 0.0 → 0.0) if the property
+    # mutates between calls.
     return _reshape_and_reinfer(
         res=res,
         pixel_values=pixel_values,
@@ -318,5 +320,5 @@ def run_gradient_attack(
         mode=mode,
         target_tool=target_tool,
         epsilon=epsilon,
-        norm_epsilon=norm_epsilon,
+        norm_epsilon=_norm_epsilon,
     )

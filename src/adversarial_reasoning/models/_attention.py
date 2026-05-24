@@ -51,7 +51,12 @@ def _load_with_best_attention(
             )
             _log_once(impl, hf_id)
             return model
-        except (ImportError, ValueError, TypeError):
+        except (ImportError, ValueError, TypeError) as exc:
+            print(
+                f"[attention] {impl!r} unavailable for {hf_id!r}: {exc}",
+                file=sys.stderr,
+                flush=True,
+            )
             continue
     model = model_cls.from_pretrained(hf_id, **from_pretrained_kwargs)
     _log_once("<model default>", hf_id)

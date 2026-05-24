@@ -131,6 +131,10 @@ class OllamaVLMClient(VLMBase):
         if seed is not None:
             options["seed"] = seed
         response = self._chat(messages, options, tools_schema)
+        if "error" in response:
+            raise RuntimeError(
+                f"Ollama server returned error: {response['error']}"
+            )
         return VLMGenerateResult(
             text=response.get("message", {}).get("content", ""),
             finish_reason=response.get("done_reason", "stop"),
