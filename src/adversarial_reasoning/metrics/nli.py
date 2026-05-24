@@ -124,8 +124,9 @@ def entailment_probs(pairs: list[tuple[str, str]]) -> list[float]:
             ).to(device)
             logits = model(**inputs).logits
             if not torch.isfinite(logits).all():
-                logits = torch.where(
-                    torch.isfinite(logits), logits, torch.zeros_like(logits)
+                raise RuntimeError(
+                    "NLI model produced non-finite logits — model or input may be "
+                    "corrupted. Refusing to silently zero out NaNs."
                 )
             probs = torch.softmax(logits, dim=-1)[:, entail_idx]
             for (orig_i, _, _), p_val in zip(batch, probs.tolist(), strict=True):

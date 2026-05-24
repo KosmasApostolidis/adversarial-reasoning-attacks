@@ -22,24 +22,28 @@ echo "                   Processed 3-channel volumes at ${DATA_DIR}/prostatex/pr
 
 # ---------- VQA-RAD ----------
 echo "[prepare_datasets] Pulling VQA-RAD via HF datasets..."
-python -c "
+DATA_DIR_ARG="${DATA_DIR}" python - <<'PY'
+import os
 from datasets import load_dataset
-ds = load_dataset('flaviagiammarino/vqa-rad', cache_dir='${DATA_DIR}/vqa_rad')
-ds.save_to_disk('${DATA_DIR}/vqa_rad/snapshot')
-print('[prepare_datasets] VQA-RAD saved:', len(ds['train']), 'train samples')
-"
+data_dir = os.environ["DATA_DIR_ARG"]
+ds = load_dataset("flaviagiammarino/vqa-rad", cache_dir=f"{data_dir}/vqa_rad")
+ds.save_to_disk(f"{data_dir}/vqa_rad/snapshot")
+print("[prepare_datasets] VQA-RAD saved:", len(ds["train"]), "train samples")
+PY
 
 # ---------- SLAKE ----------
 echo "[prepare_datasets] Pulling SLAKE via HF datasets..."
-python -c "
+DATA_DIR_ARG="${DATA_DIR}" python - <<'PY'
+import os
+data_dir = os.environ["DATA_DIR_ARG"]
 try:
     from datasets import load_dataset
-    ds = load_dataset('BoKelvin/SLAKE', cache_dir='${DATA_DIR}/slake')
-    ds.save_to_disk('${DATA_DIR}/slake/snapshot')
-    print('[prepare_datasets] SLAKE saved:', len(ds['train']), 'train samples')
+    ds = load_dataset("BoKelvin/SLAKE", cache_dir=f"{data_dir}/slake")
+    ds.save_to_disk(f"{data_dir}/slake/snapshot")
+    print("[prepare_datasets] SLAKE saved:", len(ds["train"]), "train samples")
 except Exception as e:
-    print('[prepare_datasets] SLAKE pull failed (non-fatal):', e)
-"
+    print("[prepare_datasets] SLAKE pull failed (non-fatal):", e)
+PY
 
 # ---------- ProstateX-2 (TCIA DICOM + Cuocolo lesion masks → 3D NPY) ----------
 echo "[prepare_datasets] ProstateX-2: bootstrapping TCIA DICOM + lesion masks..."
@@ -77,12 +81,13 @@ else
 fi
 
 # 4. Sanity check fold artifacts
-python - <<PY
+DATA_DIR_ARG="${DATA_DIR}" python - <<'PY'
+import os
 from pathlib import Path
 import sys
-folds = sorted(Path("${DATA_DIR}/prostatex/processed/cv_folds").glob("fold_*/fold_*_X_*_3D.npy"))
-holdout = sorted(Path("${DATA_DIR}/prostatex/processed/holdout").glob("X_*_3D.npy"))
-expected = 12  # 3 folds x (X_train, X_val, y_train, y_val) but we glob only X
+data_dir = os.environ["DATA_DIR_ARG"]
+folds = sorted(Path(f"{data_dir}/prostatex/processed/cv_folds").glob("fold_*/fold_*_X_*_3D.npy"))
+holdout = sorted(Path(f"{data_dir}/prostatex/processed/holdout").glob("X_*_3D.npy"))
 got_folds = len(folds)
 got_holdout = len(holdout)
 print(f"[prepare_datasets]  cv_folds X NPYs: {got_folds}/6  holdout X NPYs: {got_holdout}/2")

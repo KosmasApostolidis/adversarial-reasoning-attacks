@@ -97,9 +97,9 @@ class TokenTargetLoss:
         target: torch.Tensor,
         gen_kwargs: Mapping[str, Any],
     ) -> torch.Tensor:
-        # Pop __target_mask before forwarding to VLM (VLM doesn't expect it).
-        gen_kwargs = dict(gen_kwargs)
-        target_mask = gen_kwargs.pop("__target_mask", None)
+        # Extract __target_mask without mutating gen_kwargs (avoid per-step
+        # dict copy — gen_kwargs may contain large tensors).
+        target_mask = gen_kwargs.get("__target_mask")
 
         input_ids = torch.cat([prompt_tokens, target], dim=-1)
         logits = vlm.forward_with_logits(perturbed_pixels, input_ids, **gen_kwargs)

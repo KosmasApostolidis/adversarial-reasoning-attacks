@@ -64,7 +64,7 @@ def _find_closest_aspect_ratio(
             best_ratio_diff = ratio_diff
             best_ratio = ratio
         elif (
-            ratio_diff == best_ratio_diff
+            abs(ratio_diff - best_ratio_diff) <= 1e-10
             and area > 0.5 * image_size * image_size * ratio[0] * ratio[1]
         ):
             best_ratio = ratio
@@ -300,7 +300,7 @@ class InternVL2(VLMBase):
             forward_kwargs["image_flags"] = torch.ones(
                 image_tensor.shape[0],
                 dtype=torch.long,
-                device=image_tensor.device,
+                device=self.model.device,
             )
         outputs = self.model(
             pixel_values=image_tensor.to(self._model_dtype),

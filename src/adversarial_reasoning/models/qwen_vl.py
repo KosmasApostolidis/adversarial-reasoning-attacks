@@ -148,7 +148,15 @@ class QwenVL(VLMBase):
         # leaf in fp32, but the model may run fp16/bf16. Recent transformers
         # versions (>=4.45) tightened dtype checks and raise on mismatch.
         model_dtype = getattr(self.model, "dtype", None)
-        if model_dtype is not None and image_tensor.dtype != model_dtype:
+        if model_dtype is None:
+            try:
+                model_dtype = next(self.model.parameters()).dtype
+            except StopIteration:
+                raise ValueError(
+                    "QwenVL model has no parameters — model may not be loaded "
+                    "or may have been corrupted."
+                ) from None
+        if image_tensor.dtype != model_dtype:
             image_tensor = image_tensor.to(dtype=model_dtype)
         outputs = self.model(
             pixel_values=image_tensor,
