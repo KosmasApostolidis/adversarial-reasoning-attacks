@@ -59,7 +59,7 @@ def test_llava_forward_casts_pixel_values_to_model_dtype():
 
 
 def test_llava_forward_tolerates_model_without_dtype_attr():
-    """If ``model.dtype`` is missing the wrapper passes pixel_values through unchanged."""
+    """If ``model.dtype`` is missing, fall back to first parameter's dtype."""
     obj = LlavaNext.__new__(LlavaNext)
 
     captured: dict[str, torch.dtype] = {}
@@ -70,12 +70,14 @@ def test_llava_forward_tolerates_model_without_dtype_attr():
 
     model = MagicMock(name="vlm-no-dtype")
     model.training = False
-    # Delete dtype attribute deliberately — getattr(..., None) path.
-    del model.dtype
+    model.dtype = None  # MagicMock auto-creates attrs on getattr, so del doesn't work
     model.side_effect = _fake_forward
+    # Give the model real parameters so the fallback to next(parameters()).dtype
+    # returns a real dtype instead of a MagicMock.
+    model.parameters.return_value = iter([torch.nn.Parameter(torch.empty(1, dtype=torch.float16))])
     obj.model = model
 
     image = torch.rand(1, 3, 16, 16, dtype=torch.float32)
     input_ids = torch.zeros(1, 4, dtype=torch.long)
     obj.forward_with_logits(image, input_ids)
-    assert captured["pixel_values_dtype"] == torch.float32
+    assert captured["pixel_values_dtype"] == torch.float16
