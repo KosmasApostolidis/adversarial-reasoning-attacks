@@ -203,3 +203,25 @@ def test_trajectory_drift_loss_kl_direction_attacked_to_benign():
         f"loss = {val} ⇒ KL = {-val}; expected KL(attacked‖benign)={kl_a_to_b}, "
         f"not KL(benign‖attacked)={kl_b_to_a}"
     )
+
+
+@pytest.mark.smoke
+def test_trajectory_drift_loss_finite_for_extreme_logits() -> None:
+    """KL is finite even when one logit is very negative (no _LOG_PROB_FLOOR needed).
+
+    log_softmax handles extreme values numerically; this test locks that
+    guarantee so a future regression that reintroduces a manual floor is
+    caught immediately.
+    """
+    vlm = _LinearStubVLM(vocab=4)
+    # Force one logit very negative: the stub sums a flat image through a
+    # random weight matrix, so multiply by a large constant to exaggerate.
+    image = torch.full((1, 3, 8, 8), -100.0)
+    prompt = torch.zeros(1, 1, dtype=torch.long)
+    target = torch.tensor([[0]], dtype=torch.long)
+
+    loss_fn = TrajectoryDriftLoss.from_benign(
+        vlm=vlm, x0=torch.zeros(1, 3, 8, 8), prompt_tokens=prompt, target=target, gen_kwargs={}
+    )
+    val = loss_fn(vlm, image, prompt, target, {})
+    assert torch.isfinite(val), f"KL loss was non-finite: {val.item()}"

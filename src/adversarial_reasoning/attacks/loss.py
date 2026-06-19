@@ -125,11 +125,6 @@ class TokenTargetLoss:
         return ce if self.targeted else -ce
 
 
-# Floor used when taking log of cached benign probabilities. Avoids -inf
-# when a vocab entry has p≈0; small enough not to perturb finite values.
-_LOG_PROB_FLOOR: float = 1e-12
-
-
 @dataclass
 class TrajectoryDriftLoss:
     """Negative KL divergence from cached benign next-token distribution.

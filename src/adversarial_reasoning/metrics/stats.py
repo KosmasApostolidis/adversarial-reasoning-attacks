@@ -56,6 +56,11 @@ def wilcoxon_signed_rank(
     if b.shape != a.shape:
         raise ValueError(f"Shape mismatch: benign={b.shape}, attacked={a.shape}")
     diff = a - b
+    if not np.all(np.isfinite(diff)):
+        raise ValueError(
+            "wilcoxon_signed_rank: inputs contain NaN/Inf. "
+            "Filter or impute non-finite values before calling."
+        )
     if np.allclose(diff, 0.0):
         return WilcoxonResult(statistic=0.0, pvalue=1.0, n=int(b.size))
     result = stats.wilcoxon(

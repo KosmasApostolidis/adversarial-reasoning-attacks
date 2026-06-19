@@ -96,6 +96,16 @@ def test_benjamini_hochberg_matches_statsmodels_on_tie_boundary():
         )
 
 
+def test_wilcoxon_rejects_nan_in_inputs() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="NaN"):
+        wilcoxon_signed_rank(np.array([1.0, 2.0]), np.array([1.0, float("nan")]))
+
+    with pytest.raises(ValueError, match="NaN"):
+        wilcoxon_signed_rank(np.array([float("nan"), 2.0]), np.array([1.0, 2.0]))
+
+
 def test_benjamini_hochberg_matches_statsmodels_random():
     """Property check: 20 random p-vectors should all match statsmodels."""
     from statsmodels.stats.multitest import multipletests

@@ -55,6 +55,11 @@ def run_noise_floor(
     """Run the noise-floor gate for one agent (= one VLM + tool registry)."""
     if seeds is None:
         seeds = [0, 1, 2, 3, 4]
+    if len(seeds) < 2:
+        raise ValueError(
+            f"run_noise_floor requires at least 2 seeds to compute pairwise distances, "
+            f"got {len(seeds)}. Pass seeds=[0, 1, 2, 3, 4] (the default)."
+        )
 
     trajectories = [agent.run(task_id=task_id, image=image, prompt=prompt, seed=s) for s in seeds]
 
