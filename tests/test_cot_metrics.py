@@ -95,6 +95,14 @@ def test_clean_cot_preserves_non_tool_braces() -> None:
     assert "{a + b}" in cleaned
 
 
+def test_clean_cot_preserves_parseable_non_tool_json() -> None:
+    # JSON dict that parses but lacks tool-name keys → kept verbatim (lines 99-100).
+    text = 'The count is {"count": 5}. Done.'
+    cleaned = clean_cot(text)
+    assert '{"count": 5}' in cleaned
+    assert "Done" in cleaned
+
+
 def test_clean_cot_handles_empty() -> None:
     assert clean_cot("") == ""
 
@@ -183,6 +191,14 @@ def test_faithfulness_empty_cot_zero() -> None:
     assert math.isnan(cot_faithfulness("", [{"name": "t"}], nli=_const_nli(1.0)))
 
 
+def test_faithfulness_all_unnamed_tools_returns_nan() -> None:
+    # All tool calls lack a name/tool key → scores list stays empty → NaN (lines 173, 177).
+    result = cot_faithfulness(
+        "The agent checked findings.", [{"args": {"x": 1}}, {"result": {}}], nli=_const_nli(1.0)
+    )
+    assert math.isnan(result)
+
+
 def test_faithfulness_means_across_calls() -> None:
     cot = "use tool_a then tool_b"
     calls = [{"name": "tool_a"}, {"name": "tool_b"}]
@@ -214,6 +230,12 @@ def test_hallucination_supported_claim_not_flagged() -> None:
     nli = _const_nli(0.9)  # strong support
     rate = cot_hallucination(cot, calls, nli=nli)
     assert rate == 0.0
+
+
+def test_hallucination_empty_cot_returns_nan() -> None:
+    # Empty CoT → _split_sentences("") returns [] (line 111) → NaN (line 201).
+    result = cot_hallucination("", [{"name": "t", "result": {}}], nli=_const_nli(0.9))
+    assert math.isnan(result)
 
 
 def test_hallucination_no_claims_zero() -> None:

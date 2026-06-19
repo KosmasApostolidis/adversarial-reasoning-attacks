@@ -19,9 +19,7 @@ from __future__ import annotations
 from typing import Any, cast
 
 import torch
-import torchvision.transforms as T
 from PIL import Image
-from torchvision.transforms.functional import InterpolationMode
 
 from ..types import AttackInputs
 from ._attention import _load_with_best_attention
@@ -36,7 +34,10 @@ _IMG_CONTEXT_TOKEN = "<IMG_CONTEXT>"
 _MIN_TEMP: float = 1e-5  # temperature floor for generation kwargs
 
 
-def _build_transform(input_size: int) -> T.Compose:
+def _build_transform(input_size: int) -> Any:
+    import torchvision.transforms as T
+    from torchvision.transforms.functional import InterpolationMode
+
     return T.Compose(
         [
             T.Lambda(lambda img: img.convert("RGB") if img.mode != "RGB" else img),
